@@ -41,6 +41,7 @@ export const ACTION_SPEC = {
 
 export const HELP_COMMAND_LIST = [
   { command: 'Open Dashboard / AI Vision / Document Reader / Settings / History / Tools / Go back', description: 'Navigate to any page with a spoken overview' },
+  { command: 'Open account settings / Open security settings / Change password', description: 'Go to Account & Security in Settings. VisionMate never reads or submits passwords by voice.' },
   { command: 'Scroll down / Scroll up / Scroll to top', description: 'Scroll the main content area' },
   { command: 'Open camera / Capture photo / Analyze image', description: 'Control camera and image analysis' },
   { command: 'Formatted view / Original OCR text / Summarize / Translate to Telugu or Hindi', description: 'Control Smart Document Reader' },

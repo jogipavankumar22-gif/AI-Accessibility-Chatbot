@@ -1,12 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, RotateCcw, HelpCircle } from 'lucide-react';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { useAudioNavigation } from '../context/AudioNavigationContext';
+import { useAuth } from '../context/AuthContext';
 import { useSpeech } from '../hooks/useSpeech';
 import { SpeechControls } from '../components/SpeechControls';
 import { AUTO_LISTEN_UTTERANCE_MS } from '../services/actionRegistry';
+import { api, extractErrorMessage } from '../services/api';
 
 const PHONE_REGEX = /^\+?[0-9\s\-().]{7,20}$/;
+const PASSWORD_CHANGE_SUCCESS_MESSAGE =
+  'Your password has been changed successfully. Please sign in again using your new password.';
+
+const CARD_CLASS =
+  'vm-card bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 min-w-0 space-y-5';
 
 function validateContactName(value) {
   const trimmed = value.trim();
@@ -30,8 +38,11 @@ const INPUT_CLASS =
   'focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/30 transition-colors';
 
 export function SettingsPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { preferences, updatePreferences } = useAccessibility();
   const { bktProfile, resetLearningProfile, setHelpOpen, registerPageMetadata } = useAudioNavigation();
+  const { user, logout } = useAuth();
   const speech = useSpeech();
   const [savedNotice, setSavedNotice] = useState(false);
   const saveTimerRef = useRef(null);
@@ -41,6 +52,23 @@ export function SettingsPage() {
   const [nameError, setNameError] = useState('');
   const [phoneError, setPhoneError] = useState('');
 
+  // Account & Security state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+  const [pwdLoading, setPwdLoading] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSuccess, setPwdSuccess] = useState('');
+
+  const securitySectionRef = useRef(null);
+  const currentPasswordRef = useRef(null);
+  const redirectTimerRef = useRef(null);
+
+  const hasPassword = user?.hasPassword !== false;
+
   useEffect(() => {
     setContactName(preferences.emergency_contact_name || '');
     setContactPhone(preferences.emergency_contact_phone || '');
@@ -49,19 +77,64 @@ export function SettingsPage() {
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
     };
   }, []);
 
+  // Voice navigation to "security" scrolls to Account & Security and focuses the first field.
+  // It never reads, announces, or submits password values.
+  const focusSecuritySection = useCallback(() => {
+    const section = securitySectionRef.current;
+    if (section && typeof section.scrollIntoView === 'function') {
+      section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (hasPassword && currentPasswordRef.current) {
+      currentPasswordRef.current.focus();
+    }
+  }, [hasPassword]);
+
+  useEffect(() => {
+    if (location.state?.focusSection === 'security') {
+      const timer = setTimeout(focusSecuritySection, 120);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [location.state, focusSecuritySection]);
+
+  useEffect(() => {
+    const onFocusSection = (event) => {
+      if (event?.detail === 'security') {
+        focusSecuritySection();
+      }
+    };
+    window.addEventListener('visionmate:focus-section', onFocusSection);
+    return () => window.removeEventListener('visionmate:focus-section', onFocusSection);
+  }, [focusSecuritySection]);
+
   useEffect(() => {
     return registerPageMetadata('/settings', {
-      pageName: 'Accessibility Settings',
-      purpose: 'Customize text size, contrast, speech speed, language, audio navigation, BKT guidance, and emergency contact.',
+      pageName: 'Settings',
+      purpose:
+        'Customize text size, contrast, speech speed, language, audio navigation, BKT guidance, emergency contact, and account security.',
       stateSummary: `Audio navigation is ${preferences.audio_navigation_enabled ? 'on' : 'off'}. Guidance mode is ${preferences.guidance_mode || 'adaptive'}.`,
-      errorText: nameError || phoneError,
-      availableActions: ['Change text size', 'Toggle High Contrast', 'Toggle Audio Navigation', 'Reset Learning Progress'],
+      errorText: nameError || phoneError || pwdError,
+      availableActions: [
+        'Change text size',
+        'Toggle High Contrast',
+        'Toggle Audio Navigation',
+        'Reset Learning Progress',
+        'Open security settings',
+      ],
       suggestedCommand: 'Say Read the page or High contrast.',
     });
-  }, [registerPageMetadata, preferences.audio_navigation_enabled, preferences.guidance_mode, nameError, phoneError]);
+  }, [
+    registerPageMetadata,
+    preferences.audio_navigation_enabled,
+    preferences.guidance_mode,
+    nameError,
+    phoneError,
+    pwdError,
+  ]);
 
   const showSavedToast = () => {
     setSavedNotice(true);
@@ -94,18 +167,66 @@ export function SettingsPage() {
     }
   };
 
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setPwdError('');
+    setPwdSuccess('');
+    if (!currentPassword) {
+      setPwdError('Please enter your current password.');
+      return;
+    }
+    if (!newPassword || newPassword.length < 8) {
+      setPwdError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdError('New password and confirmation do not match.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwdError('New password must be different from your current password.');
+      return;
+    }
+    setPwdLoading(true);
+    try {
+      const res = await api.changePassword({ currentPassword, newPassword, confirmPassword });
+      setPwdSuccess(res?.message || PASSWORD_CHANGE_SUCCESS_MESSAGE);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowCurrentPwd(false);
+      setShowNewPwd(false);
+      setShowConfirmPwd(false);
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = setTimeout(() => {
+        logout();
+        navigate('/login', { replace: true });
+      }, 2500);
+    } catch (err) {
+      setPwdError(
+        extractErrorMessage(err, 'Unable to change password. Please verify your current password.')
+      );
+    } finally {
+      setPwdLoading(false);
+    }
+  };
+
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 w-full min-w-0">
       {/* Header with reserved status slot so saving never shifts the form */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#0F2347]">Accessibility Settings</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#0F2347]">Settings</h1>
           <p className="vm-muted text-slate-600 mt-1">
-            Customize text size, contrast, speech speed, language, and emergency contact details.
+            Manage accessibility, voice, account security, and emergency preferences.
           </p>
         </div>
 
-        <div className="min-h-[44px] flex items-center sm:justify-end shrink-0" role="status" aria-live="polite">
+        <div
+          className="min-h-[44px] flex items-center sm:justify-end shrink-0"
+          role="status"
+          aria-live="polite"
+        >
           {savedNotice && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-sm font-semibold shadow-sm">
               <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
@@ -115,13 +236,13 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <form
-        autoComplete="off"
-        onSubmit={(e) => e.preventDefault()}
-        className="vm-card bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 space-y-7"
-      >
-        {/* Display & Reading Preferences */}
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        {/* Card 1 — Accessibility */}
+        <section className={CARD_CLASS} aria-labelledby="card-accessibility-heading">
+          <h2 id="card-accessibility-heading" className="font-bold text-base text-[#0F2347]">
+            Accessibility
+          </h2>
+
           <div className="space-y-2">
             <span id="text-size-label" className="block font-bold text-sm text-[#0F2347]">
               Text Size
@@ -141,6 +262,7 @@ export function SettingsPage() {
                   key={opt.id}
                   type="button"
                   onClick={() => handleChange({ text_size: opt.id })}
+                  aria-pressed={preferences.text_size === opt.id}
                   className={`h-11 px-4 rounded-xl font-semibold text-sm border transition-colors ${
                     preferences.text_size === opt.id
                       ? 'bg-teal-600 text-white border-teal-600'
@@ -167,6 +289,7 @@ export function SettingsPage() {
                   key={sp}
                   type="button"
                   onClick={() => handleChange({ text_spacing: sp })}
+                  aria-pressed={preferences.text_spacing === sp}
                   className={`h-11 px-4 rounded-xl font-semibold text-sm capitalize border transition-colors ${
                     preferences.text_spacing === sp
                       ? 'bg-[#0F2347] text-white border-[#0F2347]'
@@ -179,9 +302,8 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {/* High Contrast & Simplified Mode */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">High Contrast Mode</p>
                 <p className="vm-muted text-xs text-slate-600">Stronger borders and dark theme</p>
@@ -202,7 +324,7 @@ export function SettingsPage() {
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Simplified Reading</p>
                 <p className="vm-muted text-xs text-slate-600">Short, plain-language AI replies</p>
@@ -225,15 +347,16 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Speech & Language Settings */}
-        <div className="pt-6 border-t border-slate-200 space-y-5">
-          <h2 className="font-bold text-base text-[#0F2347]">Voice & Language</h2>
+        {/* Card 2 — Voice & Language */}
+        <section className={CARD_CLASS} aria-labelledby="card-voice-heading">
+          <h2 id="card-voice-heading" className="font-bold text-base text-[#0F2347]">
+            Voice &amp; Language
+          </h2>
 
-          {/* Speech Speed & Volume */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-            <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
+            <div className="space-y-2 min-w-0">
               <label htmlFor="speech-speed" className="block font-bold text-sm text-[#0F2347]">
                 Speech Speed: {preferences.speech_speed.toFixed(1)}x
               </label>
@@ -251,7 +374,7 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <label htmlFor="speech-volume" className="block font-bold text-sm text-[#0F2347]">
                 Speech Volume: {Math.round((preferences.speech_volume ?? 1) * 100)}%
               </label>
@@ -270,8 +393,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {/* Preferred Language & Voice */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
             <div className="space-y-2 min-w-0">
               <label htmlFor="pref-language" className="block font-bold text-sm text-[#0F2347]">
                 Preferred Language
@@ -313,7 +435,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="pt-1">
+          <div>
             <SpeechControls
               text="This is a sample of your current VisionMate speech speed and volume settings."
               speech={speech}
@@ -321,18 +443,180 @@ export function SettingsPage() {
               label="Test Voice Settings"
             />
           </div>
-        </div>
+        </section>
 
-        {/* Emergency Contact (Visually separated from speech settings) */}
-        <div className="pt-6 border-t border-slate-200 space-y-4">
+        {/* Card 3 — Account & Security */}
+        <section
+          ref={securitySectionRef}
+          id="account-security"
+          className={`${CARD_CLASS} scroll-mt-6`}
+          aria-labelledby="card-security-heading"
+        >
           <div>
-            <h2 className="font-bold text-base text-[#0F2347]">Emergency SOS Contact</h2>
+            <h2 id="card-security-heading" className="font-bold text-base text-[#0F2347]">
+              Account &amp; Security
+            </h2>
+            <p className="vm-muted text-xs text-slate-600 mt-0.5">
+              Manage how you sign in. Changing your password signs out active sessions on all devices.
+            </p>
+          </div>
+
+          {!hasPassword ? (
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <p className="text-sm font-semibold text-[#0F2347]">Google-managed account</p>
+              <p className="text-xs text-slate-700">
+                This account uses Google Sign-In. Your password and sign-in security are managed by
+                your Google Account.
+              </p>
+              <a
+                href="https://myaccount.google.com/security"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center min-h-[44px] text-sm font-semibold text-teal-800 underline hover:text-teal-900"
+              >
+                Open Google Account security settings
+              </a>
+            </div>
+          ) : (
+            <form
+              onSubmit={handleChangePassword}
+              className="space-y-4 w-full"
+              noValidate
+              aria-describedby="password-requirements"
+            >
+              {pwdError && (
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium"
+                >
+                  {pwdError}
+                </div>
+              )}
+              {pwdSuccess && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium"
+                >
+                  {pwdSuccess}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label htmlFor="current-password" className="block text-xs font-semibold text-slate-700">
+                  Current Password
+                </label>
+                <div className="relative">
+                  <input
+                    ref={currentPasswordRef}
+                    id="current-password"
+                    name="currentPassword"
+                    type={showCurrentPwd ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    className={`${INPUT_CLASS} pr-16`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPwd((s) => !s)}
+                    aria-label={showCurrentPwd ? 'Hide current password' : 'Show current password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 min-h-[36px] px-1 text-slate-600 hover:text-slate-900 text-xs font-semibold"
+                  >
+                    {showCurrentPwd ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="new-password" className="block text-xs font-semibold text-slate-700">
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="new-password"
+                    name="newPassword"
+                    type={showNewPwd ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="At least 8 characters"
+                    className={`${INPUT_CLASS} pr-16`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPwd((s) => !s)}
+                    aria-label={showNewPwd ? 'Hide new password' : 'Show new password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 min-h-[36px] px-1 text-slate-600 hover:text-slate-900 text-xs font-semibold"
+                  >
+                    {showNewPwd ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="confirm-new-password" className="block text-xs font-semibold text-slate-700">
+                  Confirm New Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="confirm-new-password"
+                    name="confirmPassword"
+                    type={showConfirmPwd ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className={`${INPUT_CLASS} pr-16`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPwd((s) => !s)}
+                    aria-label={showConfirmPwd ? 'Hide confirm password' : 'Show confirm password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 min-h-[36px] px-1 text-slate-600 hover:text-slate-900 text-xs font-semibold"
+                  >
+                    {showConfirmPwd ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </div>
+
+              <ul id="password-requirements" className="text-xs text-slate-600 list-disc pl-5 space-y-0.5">
+                <li>Password must be at least 8 characters.</li>
+                <li>New password must be different from your current password.</li>
+                <li>After the change, sign in again with your new password.</li>
+              </ul>
+
+              <button
+                type="submit"
+                disabled={pwdLoading}
+                className="h-11 px-5 rounded-xl bg-[#0F2347] hover:bg-[#1a3668] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                {pwdLoading && (
+                  <span
+                    className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{pwdLoading ? 'Changing Password...' : 'Change Password'}</span>
+              </button>
+            </form>
+          )}
+        </section>
+
+        {/* Card 4 — Emergency SOS Contact */}
+        <section className={CARD_CLASS} aria-labelledby="card-emergency-heading">
+          <div>
+            <h2 id="card-emergency-heading" className="font-bold text-base text-[#0F2347]">
+              Emergency SOS Contact
+            </h2>
             <p className="vm-muted text-xs text-slate-600 mt-0.5">
               Used only when you confirm an Emergency SOS alert.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
             <div className="space-y-1.5 min-w-0">
               <label htmlFor="sos-name" className="block text-sm font-semibold text-[#0F2347]">
                 Contact Name
@@ -382,21 +666,24 @@ export function SettingsPage() {
               )}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Audio Navigation & Adaptive BKT Assistance */}
-        <div className="pt-6 border-t border-slate-200 space-y-5">
+        {/* Card 5 — Voice Navigation & Adaptive BKT Assistance (existing extra settings) */}
+        <section
+          className={`${CARD_CLASS} lg:col-span-2`}
+          aria-labelledby="card-navigation-heading"
+        >
           <div>
-            <h2 className="font-bold text-base text-[#0F2347]">
-              Audio Navigation & Adaptive Assistance (BKT)
+            <h2 id="card-navigation-heading" className="font-bold text-base text-[#0F2347]">
+              Audio Navigation &amp; Adaptive Assistance (BKT)
             </h2>
             <p className="vm-muted text-xs text-slate-600 mt-0.5">
               Control global voice navigation, adaptive spoken guidance, and your learning profile.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Audio Navigation</p>
                 <p className="vm-muted text-xs text-slate-600">Global voice command bar (Alt+M)</p>
@@ -419,7 +706,7 @@ export function SettingsPage() {
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Adaptive BKT Guidance</p>
                 <p className="vm-muted text-xs text-slate-600">Tailor spoken help to skill mastery</p>
@@ -442,7 +729,7 @@ export function SettingsPage() {
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Automatic Announcements</p>
                 <p className="vm-muted text-xs text-slate-600">Announce page changes and actions</p>
@@ -465,7 +752,7 @@ export function SettingsPage() {
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Continuous Listening (Opt-In)</p>
                 <p className="vm-muted text-xs text-slate-600">
@@ -491,7 +778,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
             <div className="space-y-2 min-w-0">
               <label htmlFor="guidance-mode" className="block font-bold text-sm text-[#0F2347]">
                 Guidance Mode
@@ -535,11 +822,11 @@ export function SettingsPage() {
               <p className="text-xs font-bold text-[#0F2347] uppercase tracking-wide">
                 Tracked Skill Mastery (BKT)
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
                 {Object.values(bktProfile.skills).map((sk) => (
                   <div
                     key={sk.skill_id}
-                    className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2"
+                    className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2 min-w-0"
                   >
                     <span className="font-medium truncate">{sk.label}</span>
                     <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-900 font-semibold shrink-0">
@@ -573,8 +860,8 @@ export function SettingsPage() {
               <span>Reset Learning Progress</span>
             </button>
           </div>
-        </div>
-      </form>
+        </section>
+      </div>
     </div>
   );
 }

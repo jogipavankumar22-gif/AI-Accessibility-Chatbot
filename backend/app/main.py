@@ -34,6 +34,11 @@ _FEATURE_BY_PATH = {
     "/preferences": ("preferences", False),
     "/auth/login": ("auth", False),
     "/auth/signup": ("auth", False),
+    "/auth/logout": ("auth", False),
+    "/auth/me": ("auth", False),
+    "/auth/change-password": ("auth", False),
+    "/auth/google": ("auth", False),
+    "/auth/google/link": ("auth", False),
     "/upload": ("smart_document_reader", False),
 }
 

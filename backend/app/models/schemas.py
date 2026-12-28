@@ -124,6 +124,17 @@ class SummarizeResponse(BaseModel):
     model: str
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=1)
+    confirm_password: str = Field(..., min_length=1)
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(..., min_length=1)
+
+
+
 class TTSRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=5000)
     language: str = "en"
@@ -294,6 +305,8 @@ class AuthResponse(BaseModel):
     session_id: str = ""
     activity_session_id: str = ""
     expires_at: str = ""
+    auth_providers: List[str] = Field(default_factory=list)
+    has_password: bool = True
 
 
 class SessionInfoResponse(BaseModel):
@@ -303,3 +316,5 @@ class SessionInfoResponse(BaseModel):
     session_id: str
     activity_session_id: str
     expires_at: str
+    auth_providers: List[str] = Field(default_factory=list)
+    has_password: bool = True

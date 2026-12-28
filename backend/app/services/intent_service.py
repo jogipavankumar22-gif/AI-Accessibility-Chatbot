@@ -268,6 +268,17 @@ def _match_deterministic(transcript: str, current_route: str) -> Optional[Dict[s
     if re.search(r"\b(high contrast|dark mode)\b", lower):
         return _build_intent("update_accessibility", "update_accessibility", {"setting": "high_contrast", "toggle": True})
 
+    # Account & security settings navigation (navigation only; never captures or speaks secrets)
+    if re.search(
+        r"\b(?:change (?:my |the )?password|account settings|security settings|account and security)\b",
+        lower,
+    ):
+        return _build_intent(
+            "navigate",
+            "navigate",
+            {"route": "/settings", "label": "Settings", "section": "security"},
+        )
+
     # Sensitive actions (always require confirmation)
     if re.search(r"\b(emergency|sos|send sos|అత్యవసర|आपातकालीन)\b", lower):
         return _build_intent("trigger_sos", "trigger_sos", {})
@@ -287,7 +298,8 @@ def _match_deterministic(transcript: str, current_route: str) -> Optional[Dict[s
     # Bare single-phrase page requests (e.g. "Settings", "History", "Dashboard")
     stripped_clean = re.sub(r"[.!?,]+$", "", lower).strip()
     if stripped_clean in (
-        "home", "dashboard", "settings", "accessibility settings", "history",
+        "home", "dashboard", "settings", "accessibility settings", "account settings",
+        "security settings", "change password", "history",
         "conversation history", "previous conversations", "ai vision", "vision",
         "document reader", "smart document reader", "voice assistant", "tools",
         "extra tools", "translator", "currency reader", "handwriting reader", "summarizer",

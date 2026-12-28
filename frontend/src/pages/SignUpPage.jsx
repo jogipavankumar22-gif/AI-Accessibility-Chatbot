@@ -70,6 +70,7 @@ export function SignUpPage() {
           {error && (
             <div
               role="alert"
+              aria-live="assertive"
               className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium"
             >
               {error}
@@ -132,7 +133,9 @@ export function SignUpPage() {
                 </button>
               </div>
               {passwordTooShort && (
-                <p className="text-xs text-rose-600">Password must be at least 8 characters.</p>
+                <p className="text-xs text-rose-600" role="status" aria-live="polite">
+                  Password must be at least 8 characters.
+                </p>
               )}
             </div>
 
@@ -169,7 +172,9 @@ export function SignUpPage() {
                 </button>
               </div>
               {passwordsMismatch && (
-                <p className="text-xs text-rose-600">Passwords do not match.</p>
+                <p className="text-xs text-rose-600" role="status" aria-live="polite">
+                  Passwords do not match.
+                </p>
               )}
             </div>
 

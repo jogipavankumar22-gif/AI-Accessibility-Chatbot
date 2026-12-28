@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 24
     allow_in_memory_db: bool = False
 
+    google_client_id: str = ""
     # Langfuse (optional)
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
@@ -76,6 +77,14 @@ class Settings(BaseSettings):
     @property
     def auth_secret_configured(self) -> bool:
         return bool(self.effective_auth_secret)
+
+    @property
+    def google_configured(self) -> bool:
+        client_id = (self.google_client_id or "").strip()
+        return bool(client_id) and client_id not in (
+            "your_google_client_id",
+            "your_google_client_id_here",
+        )
 
     @property
     def mongodb_uri_configured(self) -> bool:

@@ -300,6 +300,11 @@ export function AudioNavigationProvider({ children }) {
             const targetRoute = params.route || '/dashboard';
             if (targetRoute !== '__back__' && targetRoute === location.pathname) {
               const label = params.label || ROUTE_TITLES[targetRoute] || 'this page';
+              if (params.section) {
+                window.dispatchEvent(
+                  new CustomEvent('visionmate:focus-section', { detail: params.section })
+                );
+              }
               await announce(`You are already on ${label}.`, { forceSpeak: true });
               break;
             }
@@ -309,7 +314,10 @@ export function AudioNavigationProvider({ children }) {
             if (targetRoute === '__back__') {
               navigate(-1);
             } else {
-              navigate(targetRoute);
+              navigate(
+                targetRoute,
+                params.section ? { state: { focusSection: params.section } } : undefined
+              );
             }
             await recordObservation('basic_navigation', true);
             break;

@@ -448,6 +448,58 @@
       "targets": [
         { "expr": "sum by (feature, status) (visionmate_feature_requests_total{job=~\"$job\",feature=~\"$feature\"})", "legendFormat": "{{feature}} ({{status}})", "refId": "A" }
       ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 72 },
+      "id": 800,
+      "title": "Section 8: Authentication & Security",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 73 },
+      "id": 801,
+      "title": "Password Change Attempts (Success vs Failure)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (outcome) (increase(visionmate_auth_events_total{job=~\"$job\",event=\"change_password\"}[$__range]))", "legendFormat": "{{outcome}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 73 },
+      "id": 802,
+      "title": "Google Sign-In Attempts (Success vs Failure)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (outcome) (increase(visionmate_auth_events_total{job=~\"$job\",event=\"google_auth\"}[$__range]))", "legendFormat": "{{outcome}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 73 },
+      "id": 803,
+      "title": "Auth Response Time (P95 by Event)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le, event) (rate(visionmate_auth_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))", "legendFormat": "{{event}} P95", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 81 },
+      "id": 804,
+      "title": "Authentication Events by Type (Aggregate, No PII)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (event, outcome) (increase(visionmate_auth_events_total{job=~\"$job\"}[$__range]))", "legendFormat": "{{event}} ({{outcome}})", "refId": "A" }
+      ]
     }
   ],
   "refresh": "5s",

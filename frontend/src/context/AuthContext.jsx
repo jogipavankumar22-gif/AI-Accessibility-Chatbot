@@ -67,6 +67,7 @@ export function AuthProvider({ children, initialUser = undefined }) {
 
   const saveSession = useCallback((data) => {
     cancelPendingUserRequests();
+    const authProviders = Array.isArray(data.auth_providers) ? data.auth_providers : [];
     const session = {
       token: data.token,
       userId: data.user_id,
@@ -75,6 +76,8 @@ export function AuthProvider({ children, initialUser = undefined }) {
       sessionId: data.session_id || '',
       activitySessionId: data.activity_session_id || '',
       expiresAt: data.expires_at || '',
+      authProviders,
+      hasPassword: data.has_password !== undefined ? Boolean(data.has_password) : true,
     };
     setAuthToken(session.token);
     setUser(session);
@@ -90,6 +93,32 @@ export function AuthProvider({ children, initialUser = undefined }) {
     const data = await api.login({ email, password });
     return saveSession(data);
   };
+  const googleLogin = async (credential) => {
+    const data = await api.googleAuth(credential);
+    return saveSession(data);
+  };
+
+  const linkGoogle = useCallback(async (credential) => {
+    const data = await api.linkGoogle(credential);
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        authProviders: Array.isArray(data.auth_providers)
+          ? data.auth_providers
+          : prev.authProviders || [],
+        hasPassword:
+          data.has_password !== undefined ? Boolean(data.has_password) : prev.hasPassword,
+      };
+      try {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+    return data;
+  }, []);
 
   const signup = async (email, password) => {
     return api.signup({ email, password });
@@ -127,6 +156,11 @@ export function AuthProvider({ children, initialUser = undefined }) {
                 sessionId: me.session_id || prev.sessionId,
                 activitySessionId: me.activity_session_id || prev.activitySessionId,
                 expiresAt: me.expires_at || prev.expiresAt,
+                authProviders: Array.isArray(me.auth_providers)
+                  ? me.auth_providers
+                  : prev.authProviders || [],
+                hasPassword:
+                  me.has_password !== undefined ? Boolean(me.has_password) : prev.hasPassword,
               }
             : prev
         );
@@ -140,7 +174,9 @@ export function AuthProvider({ children, initialUser = undefined }) {
   }, [initialUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <AuthContext.Provider value={{ user, login, signup, logout, registerCleanupHandler }}>
+    <AuthContext.Provider
+      value={{ user, login, signup, logout, googleLogin, linkGoogle, registerCleanupHandler }}
+    >
       {children}
     </AuthContext.Provider>
   );

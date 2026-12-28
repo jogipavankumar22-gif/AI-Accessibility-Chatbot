@@ -216,10 +216,21 @@ async def revoke_session(session_id: str) -> bool:
 
 
 async def get_current_user(request: Request) -> AuthenticatedUser:
+    auth_header = request.headers.get("Authorization", "")
     token = extract_token_from_request(request)
     if not token:
         AUTH_EVENTS_TOTAL.labels(event="session_validation", outcome="missing").inc()
         raise HTTPException(status_code=401, detail="Authentication required. Please sign in.")
+
+    # CSRF guard: cookie-authenticated state-changing requests must come from an allowed origin.
+    used_cookie = not auth_header.lower().startswith("bearer ")
+    if used_cookie and request.method.upper() not in ("GET", "HEAD", "OPTIONS"):
+        origin = (request.headers.get("origin") or "").strip()
+        if origin:
+            allowed_origins = get_settings().cors_origin_list
+            if origin not in allowed_origins:
+                AUTH_EVENTS_TOTAL.labels(event="session_validation", outcome="csrf_blocked").inc()
+                raise HTTPException(status_code=403, detail="Cross-site request blocked.")
 
     try:
         payload = verify_jwt_token(token)

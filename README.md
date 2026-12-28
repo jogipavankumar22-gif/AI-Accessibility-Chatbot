@@ -150,7 +150,8 @@ npm run build
 
 ## Deployment
 
-- **Frontend (Vercel)**: `https://ai-accessibility-chatbot.vercel.app/` (configured with `frontend/vercel.json` and `VITE_API_BASE_URL`)
-- **Backend (Render)**: `https://visionmate-api-p7rk.onrender.com/health` (configured with `render.yaml`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `CORS_ORIGINS`)
+- **Frontend (Vercel)**: `https://ai-accessibility-chatbot.vercel.app/` (configured with `frontend/vercel.json`, `VITE_API_BASE_URL`, and optional `VITE_GOOGLE_CLIENT_ID`)
+- **Backend (Render)**: `https://visionmate-api-p7rk.onrender.com/health` (configured with `render.yaml`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `CORS_ORIGINS`, and optional `GOOGLE_CLIENT_ID`)
+- **Google Sign-In & Change Password setup**: see [GOOGLE_AUTH_SETUP.md](GOOGLE_AUTH_SETUP.md). No Google client secret is required for the ID-token flow.
 
 See [VOICE_COMMANDS.md](VOICE_COMMANDS.md) for the complete voice command reference and [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for phase-by-phase progress.

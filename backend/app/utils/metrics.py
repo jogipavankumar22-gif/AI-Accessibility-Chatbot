@@ -218,6 +218,13 @@ SESSIONS_TOTAL = Counter(
     ["event"],
 )
 
+AUTH_DURATION_SECONDS = Histogram(
+    "visionmate_auth_duration_seconds",
+    "Authentication request processing time in seconds (no PII)",
+    ["event", "outcome"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+)
+
 
 def refresh_system_metrics(mongodb_connected: bool, pricing_configured: bool) -> None:
     """Collect live backend process CPU, RAM, MongoDB, and pricing status on scrape."""

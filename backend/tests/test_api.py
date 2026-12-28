@@ -257,6 +257,43 @@ def test_preferences_roundtrip():
     assert put_res.status_code == 200
     assert put_res.json()["accessibility_preferences"]["high_contrast"] is True
 
+def test_change_password_and_google_auth_mock():
+    # 1. Signup normal user
+    signup_res = client.post("/auth/signup", json={"email": "pwduser@example.com", "password": "password123"})
+    assert signup_res.status_code == 200
+
+    # 2. Login
+    login_res = client.post("/auth/login", json={"email": "pwduser@example.com", "password": "password123"})
+    assert login_res.status_code == 200
+    token = login_res.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 3. Change password with incorrect current password
+    bad_cp = client.patch(
+        "/auth/change-password",
+        json={"current_password": "wrongpassword", "new_password": "newpassword123", "confirm_password": "newpassword123"},
+        headers=headers,
+    )
+    assert bad_cp.status_code == 401
+
+    # 4. Change password successfully
+    good_cp = client.patch(
+        "/auth/change-password",
+        json={"current_password": "password123", "new_password": "newpassword123", "confirm_password": "newpassword123"},
+        headers=headers,
+    )
+    assert good_cp.status_code == 200
+    assert "success" in good_cp.json()
+
+    # 5. Old password login should fail
+    old_login = client.post("/auth/login", json={"email": "pwduser@example.com", "password": "password123"})
+    assert old_login.status_code == 401
+
+    # 6. New password login should succeed
+    new_login = client.post("/auth/login", json={"email": "pwduser@example.com", "password": "newpassword123"})
+    assert new_login.status_code == 200
+
+
 
 def test_history_and_delete():
     res = client.get("/history", headers=_get_auth_headers())
@@ -952,3 +989,310 @@ def test_persistent_auth_requires_db_and_stable_secret():
         decoded = verify_jwt_token(tok)
         assert decoded["sub"] == "u-123"
         assert settings.auth_secret_configured is True
+
+
+_TEST_GOOGLE_CLIENT_ID = "visionmate-test-client.apps.googleusercontent.com"
+
+
+def _google_claims(**overrides):
+    claims = {
+        "iss": "https://accounts.google.com",
+        "aud": _TEST_GOOGLE_CLIENT_ID,
+        "sub": "google-sub-default",
+        "email": "google-default@example.com",
+        "email_verified": True,
+        "name": "Google User",
+        "picture": "https://lh3.googleusercontent.com/a/test",
+        "exp": 4102444800,
+        "iat": 1700000000,
+    }
+    claims.update(overrides)
+    return claims
+
+
+def _google_login(claims, credential="fake-google-id-token"):
+    with patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims):
+        return client.post("/auth/google", json={"credential": credential})
+
+
+def test_change_password_full_security_scenarios():
+    import asyncio
+    from app.database.mongodb import db_manager
+
+    email = "pwd-full@example.com"
+    signup = client.post("/auth/signup", json={"email": email, "password": "OldPass123!"})
+    assert signup.status_code == 200
+    assert signup.json()["auth_providers"] == ["email"]
+    assert signup.json()["has_password"] is True
+
+    login = client.post("/auth/login", json={"email": email, "password": "OldPass123!"})
+    assert login.status_code == 200
+    token = login.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    before = asyncio.run(db_manager.get_one("auth_accounts", "email", email))
+    assert before.get("password_updated_at") is None
+
+    bad = client.patch(
+        "/auth/change-password",
+        json={"current_password": "WrongPass123!", "new_password": "NewPass123!", "confirm_password": "NewPass123!"},
+        headers=headers,
+    )
+    assert bad.status_code == 401
+    assert "incorrect" in bad.json()["detail"].lower()
+
+    mismatch = client.patch(
+        "/auth/change-password",
+        json={"current_password": "OldPass123!", "new_password": "NewPass123!", "confirm_password": "Different123!"},
+        headers=headers,
+    )
+    assert mismatch.status_code == 400
+
+    short = client.patch(
+        "/auth/change-password",
+        json={"current_password": "OldPass123!", "new_password": "short", "confirm_password": "short"},
+        headers=headers,
+    )
+    assert short.status_code == 400
+
+    reuse = client.patch(
+        "/auth/change-password",
+        json={"current_password": "OldPass123!", "new_password": "OldPass123!", "confirm_password": "OldPass123!"},
+        headers=headers,
+    )
+    assert reuse.status_code == 400
+    assert "different" in reuse.json()["detail"].lower()
+
+    ok = client.patch(
+        "/auth/change-password",
+        json={"current_password": "OldPass123!", "new_password": "NewPass123!", "confirm_password": "NewPass123!"},
+        headers=headers,
+    )
+    assert ok.status_code == 200
+    assert ok.json()["success"] is True
+    assert ok.json()["message"] == (
+        "Your password has been changed successfully. Please sign in again using your new password."
+    )
+
+    after = asyncio.run(db_manager.get_one("auth_accounts", "email", email))
+    assert after["password_updated_at"]
+    assert after["password_hash"] != before["password_hash"]
+    assert after["salt"] != before["salt"]
+
+    # The existing session is revoked and cannot be used again.
+    me = client.get("/auth/me", headers=headers)
+    assert me.status_code == 401
+
+    # Old password no longer works; new password does.
+    old_login = client.post("/auth/login", json={"email": email, "password": "OldPass123!"})
+    assert old_login.status_code == 401
+    new_login = client.post("/auth/login", json={"email": email, "password": "NewPass123!"})
+    assert new_login.status_code == 200
+    new_headers = {"Authorization": f"Bearer {new_login.json()['token']}"}
+    assert client.get("/auth/me", headers=new_headers).status_code == 200
+
+
+def test_change_password_rate_limit_blocks_guessing():
+    email = "pwd-limit@example.com"
+    client.post("/auth/signup", json={"email": email, "password": "LimitPass123!"})
+    login = client.post("/auth/login", json={"email": email, "password": "LimitPass123!"})
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+
+    for _ in range(5):
+        res = client.patch(
+            "/auth/change-password",
+            json={"current_password": "WrongLimit123!", "new_password": "FreshPass123!", "confirm_password": "FreshPass123!"},
+            headers=headers,
+        )
+        assert res.status_code == 401
+
+    blocked = client.patch(
+        "/auth/change-password",
+        json={"current_password": "LimitPass123!", "new_password": "FreshPass123!", "confirm_password": "FreshPass123!"},
+        headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers
+
+
+def test_google_auth_creates_persistent_account_and_preserves_data():
+    import asyncio
+    from app.database.mongodb import db_manager
+
+    settings = get_settings()
+    email = "google-new@example.com"
+    claims = _google_claims(sub="sub-google-new-1", email=email, name="New Google User")
+
+    with patch.object(settings, "google_client_id", _TEST_GOOGLE_CLIENT_ID):
+        first = _google_login(claims)
+        assert first.status_code == 200
+        data = first.json()
+        assert data["email"] == email
+        assert data["auth_providers"] == ["google"]
+        assert data["has_password"] is False
+        assert data["token"]
+        user_id = data["user_id"]
+
+        account = asyncio.run(db_manager.get_one("auth_accounts", "email", email))
+        assert account["google_sub"] == "sub-google-new-1"
+        assert account["email_verified"] is True
+        assert "password_hash" not in account
+        assert "salt" not in account
+        assert "credential" not in account
+
+        headers = {"Authorization": f"Bearer {data['token']}"}
+        prefs = client.get("/preferences", headers=headers)
+        assert prefs.status_code == 200
+        payload = prefs.json()["accessibility_preferences"]
+        payload["high_contrast"] = True
+        saved = client.put("/preferences", json={"preferences": payload}, headers=headers)
+        assert saved.status_code == 200
+
+        # Google-only account cannot use the password-change form.
+        gpwd = client.patch(
+            "/auth/change-password",
+            json={"current_password": "anything", "new_password": "NewPass123!", "confirm_password": "NewPass123!"},
+            headers=headers,
+        )
+        assert gpwd.status_code == 400
+        assert "google" in gpwd.json()["detail"].lower()
+
+        # Signing in again with the same Google sub keeps the same user and settings.
+        second = _google_login(claims)
+        assert second.status_code == 200
+        assert second.json()["user_id"] == user_id
+        headers2 = {"Authorization": f"Bearer {second.json()['token']}"}
+        prefs2 = client.get("/preferences", headers=headers2)
+        assert prefs2.status_code == 200
+        assert prefs2.json()["accessibility_preferences"]["high_contrast"] is True
+        assert asyncio.run(db_manager.get_one("users", "user_id", user_id)) is not None
+
+
+def test_google_auth_negative_and_collision_cases():
+    settings = get_settings()
+    with patch.object(settings, "google_client_id", _TEST_GOOGLE_CLIENT_ID):
+        # Invalid token: sanitized error, no verifier details leaked.
+        with patch(
+            "google.oauth2.id_token.verify_oauth2_token",
+            side_effect=ValueError("secret-verifier-detail audience mismatch"),
+        ):
+            bad = client.post("/auth/google", json={"credential": "bad-token"})
+        assert bad.status_code == 401
+        assert "secret-verifier-detail" not in bad.text
+
+        unverified = _google_login(
+            _google_claims(sub="sub-unverified", email="unverified@example.com", email_verified=False)
+        )
+        assert unverified.status_code == 401
+        assert "verified" in unverified.json()["detail"].lower()
+
+        bad_issuer = _google_login(
+            _google_claims(sub="sub-bad-issuer", email="badissuer@example.com", iss="https://evil.example")
+        )
+        assert bad_issuer.status_code == 401
+
+        no_sub = _google_login(_google_claims(sub="", email="nosub@example.com"))
+        assert no_sub.status_code == 401
+
+        # Existing password account with the same email is never silently merged.
+        email = "collision@example.com"
+        client.post("/auth/signup", json={"email": email, "password": "Collision123!"})
+        collision = _google_login(_google_claims(sub="sub-collision", email=email))
+        assert collision.status_code == 409
+        assert "already exists" in collision.json()["detail"].lower()
+
+        import asyncio
+        from app.database.mongodb import db_manager
+        account = asyncio.run(db_manager.get_one("auth_accounts", "email", email))
+        assert "google_sub" not in account
+        login = client.post("/auth/login", json={"email": email, "password": "Collision123!"})
+        assert login.status_code == 200
+
+    with patch.object(settings, "google_client_id", ""):
+        unconfigured = _google_login(_google_claims(sub="sub-unconfigured", email="unconfigured@example.com"))
+        assert unconfigured.status_code == 503
+        assert "not configured" in unconfigured.json()["detail"].lower()
+
+
+def test_google_link_requires_secure_authenticated_matching_email():
+    import asyncio
+    from app.database.mongodb import db_manager
+
+    settings = get_settings()
+    email = "linkuser@example.com"
+    client.post("/auth/signup", json={"email": email, "password": "LinkPass123!"})
+    login = client.post("/auth/login", json={"email": email, "password": "LinkPass123!"})
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    claims = _google_claims(sub="sub-link-1", email=email, name="Linked User")
+
+    with patch.object(settings, "google_client_id", _TEST_GOOGLE_CLIENT_ID):
+        with patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims):
+            unauth = TestClient(app).post("/auth/google/link", json={"credential": "fake"})
+            assert unauth.status_code == 401
+
+            linked = client.post("/auth/google/link", json={"credential": "fake"}, headers=headers)
+            assert linked.status_code == 200
+            assert set(linked.json()["auth_providers"]) == {"email", "google"}
+            assert linked.json()["has_password"] is True
+
+        account = asyncio.run(db_manager.get_one("auth_accounts", "email", email))
+        assert account["google_sub"] == "sub-link-1"
+
+        # Google login now uses the linked existing account without changing its user id.
+        google_login = _google_login(claims)
+        assert google_login.status_code == 200
+        assert google_login.json()["user_id"] == login.json()["user_id"]
+        assert set(google_login.json()["auth_providers"]) == {"email", "google"}
+        assert google_login.json()["has_password"] is True
+
+        # Linking a Google account with a different email is rejected.
+        mismatch_claims = _google_claims(sub="sub-link-2", email="other@example.com")
+        with patch("google.oauth2.id_token.verify_oauth2_token", return_value=mismatch_claims):
+            mismatch = client.post("/auth/google/link", json={"credential": "fake"}, headers=headers)
+        assert mismatch.status_code == 400
+        assert "match" in mismatch.json()["detail"].lower()
+
+
+def test_google_and_password_metrics_and_voice_commands():
+    settings = get_settings()
+    email = "metrics-google@example.com"
+    with patch.object(settings, "google_client_id", _TEST_GOOGLE_CLIENT_ID):
+        res = _google_login(_google_claims(sub="sub-metrics-1", email=email))
+        assert res.status_code == 200
+
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    assert "visionmate_auth_duration_seconds" in metrics.text
+    assert 'event="google_auth"' in metrics.text
+    assert fnmatch_metric(metrics.text, 'visionmate_auth_duration_seconds_count{event="google_auth",outcome="success"}')
+
+    from app.services.intent_service import _match_deterministic
+
+    for phrase in ["Open account settings", "Open security settings", "Change password"]:
+        intent = _match_deterministic(phrase, "/dashboard")
+        assert intent is not None
+        assert intent["action"] == "navigate"
+        assert intent["parameters"]["route"] == "/settings"
+        assert intent["parameters"]["section"] == "security"
+        assert "password" not in intent["parameters"]
+
+
+def test_cookie_authenticated_writes_reject_foreign_origin_csrf():
+    fresh = TestClient(app)
+    email = "csrf-cookie@example.com"
+    fresh.post("/auth/signup", json={"email": email, "password": "CsrfPass123!"})
+    login = fresh.post("/auth/login", json={"email": email, "password": "CsrfPass123!"})
+    assert login.status_code == 200
+    assert fresh.cookies.get("visionmate_session")
+
+    blocked = fresh.patch(
+        "/auth/change-password",
+        json={"current_password": "CsrfPass123!", "new_password": "FreshPass123!", "confirm_password": "FreshPass123!"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert blocked.status_code == 403
+    assert "cross-site" in blocked.json()["detail"].lower()
+
+
+def fnmatch_metric(text: str, needle: str) -> bool:
+    return any(line.startswith(needle) for line in text.splitlines())

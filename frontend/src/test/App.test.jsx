@@ -525,4 +525,81 @@ describe('VisionMate Frontend', () => {
     expect(screen.getByText(/Auto-stop after 3s per utterance/i)).toBeInTheDocument();
     expect(screen.queryByText(/Auto-stop after 6s per utterance/i)).not.toBeInTheDocument();
   });
+
+  it('shows a disabled Google button when VITE_GOOGLE_CLIENT_ID is not configured', () => {
+    renderWithRouter('/login', null);
+    const googleButton = screen.getByRole('button', { name: /Continue with Google/i });
+    expect(googleButton).toBeDisabled();
+    expect(screen.getByText(/Google sign-in is not configured for this build/i)).toBeInTheDocument();
+    expect(screen.getByText(/Or continue with/i)).toBeInTheDocument();
+  });
+
+  it('removes the Google button and separator from Sign Up', () => {
+    renderWithRouter('/signup', null);
+    expect(screen.getByRole('heading', { name: /Create an Account/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Continue with Google/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Or continue with/i)).not.toBeInTheDocument();
+  });
+
+  it('uses the Settings heading with cards and no Google connection section', () => {
+    renderWithRouter('/settings');
+    expect(screen.getByRole('heading', { name: /^Settings$/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Manage accessibility, voice, account security, and emergency preferences.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Accessibility$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Voice & Language$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Account & Security$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Emergency SOS Contact$/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Google Sign-In/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Connect Google Account/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Google sign-in is not configured/i)).not.toBeInTheDocument();
+  });
+
+  it('submits the Change Password form and shows the exact success message', async () => {
+    const user = userEvent.setup();
+    const changeSpy = vi.spyOn(api, 'changePassword').mockResolvedValue({
+      success: true,
+      message: 'Your password has been changed successfully. Please sign in again using your new password.',
+    });
+
+    const { unmount } = renderWithRouter('/settings');
+    await user.type(screen.getByLabelText(/^Current Password$/i), 'OldPass123!');
+    await user.type(screen.getByLabelText(/^New Password$/i), 'NewPass123!');
+    await user.type(screen.getByLabelText(/^Confirm New Password$/i), 'NewPass123!');
+    await user.click(screen.getByRole('button', { name: /^Change Password$/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Your password has been changed successfully. Please sign in again using your new password.'
+        )
+      ).toBeInTheDocument();
+    });
+    expect(changeSpy).toHaveBeenCalledWith({
+      currentPassword: 'OldPass123!',
+      newPassword: 'NewPass123!',
+      confirmPassword: 'NewPass123!',
+    });
+    expect(screen.getByLabelText(/^Current Password$/i)).toHaveValue('');
+    expect(screen.getByLabelText(/^New Password$/i)).toHaveValue('');
+    unmount();
+    changeSpy.mockRestore();
+  });
+
+  it('shows Google-managed security link instead of a password form for Google-only accounts', () => {
+    const googleOnlyUser = {
+      ...TEST_USER,
+      hasPassword: false,
+      authProviders: ['google'],
+    };
+    renderWithRouter('/settings', googleOnlyUser);
+    expect(screen.getByText(/Google-managed account/i)).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: /Open Google Account security settings/i });
+    expect(link).toHaveAttribute('href', 'https://myaccount.google.com/security');
+    expect(screen.queryByLabelText(/^Current Password$/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Change Password$/i })).not.toBeInTheDocument();
+  });
 });

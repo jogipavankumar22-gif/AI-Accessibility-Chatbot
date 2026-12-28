@@ -103,6 +103,14 @@ class DatabaseManager:
             else:
                 await self._db["auth_accounts"].create_index("email", unique=True)
             await self._db["auth_accounts"].create_index("user_id", unique=True)
+            try:
+                await self._db["auth_accounts"].create_index(
+                    "google_sub",
+                    unique=True,
+                    partialFilterExpression={"google_sub": {"$type": "string"}},
+                )
+            except Exception:
+                logger.warning("Could not create unique google_sub index; check for duplicate linked Google accounts.")
             await self._db["auth_sessions"].create_index("session_id", unique=True)
             await self._db["auth_sessions"].create_index("user_id")
             await self._db["auth_sessions"].create_index("expires_at")
@@ -151,14 +159,26 @@ class DatabaseManager:
                 upsert=True,
             )
         else:
-            self._memory.setdefault(collection, {})[key_val] = doc_copy
+            store = self._memory.setdefault(collection, {})
+            for existing_key, existing_doc in list(store.items()):
+                if existing_doc.get(key_field) == key_val:
+                    store[existing_key] = doc_copy
+                    return doc_copy
+            store[key_val] = doc_copy
         return doc_copy
 
     async def get_one(self, collection: str, key_field: str, key_val: str) -> Optional[Dict[str, Any]]:
         if self.is_mongodb_connected:
             doc = await self._db[collection].find_one({key_field: key_val}, {"_id": 0})
             return doc
-        return self._memory.get(collection, {}).get(key_val)
+        store = self._memory.get(collection, {})
+        direct = store.get(key_val)
+        if direct is not None and direct.get(key_field) == key_val:
+            return dict(direct)
+        for doc in store.values():
+            if doc.get(key_field) == key_val:
+                return dict(doc)
+        return None
 
     async def get_one_for_user(
         self,

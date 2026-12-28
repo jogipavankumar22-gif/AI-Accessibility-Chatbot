@@ -3,17 +3,19 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { extractErrorMessage } from '../services/api';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login } = useAuth();
+  const { login, googleLogin } = useAuth();
 
   const registeredEmail = location.state?.registeredEmail || '';
   const [email, setEmail] = useState(registeredEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -39,6 +41,19 @@ export function LoginPage() {
       setError(extractErrorMessage(err, 'Unable to sign in. Please try again.'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    setError('');
+    setGoogleLoading(true);
+    try {
+      await googleLogin(credential);
+      navigate('/dashboard');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Google sign-in failed. Please try again.'));
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -72,6 +87,7 @@ export function LoginPage() {
           {error && (
             <div
               role="alert"
+              aria-live="assertive"
               className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium"
             >
               {error}
@@ -144,6 +160,14 @@ export function LoginPage() {
               <span>{loading ? 'Signing In...' : 'Sign In'}</span>
             </button>
           </form>
+
+          <GoogleSignInButton
+            onCredential={handleGoogleCredential}
+            onError={(message) => setError(message)}
+            disabled={loading}
+            loading={googleLoading}
+            label="Continue with Google"
+          />
 
           <p className="text-center text-xs text-slate-600">
             Don&apos;t have an account?{' '}

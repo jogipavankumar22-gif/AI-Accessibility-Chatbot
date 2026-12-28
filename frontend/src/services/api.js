@@ -368,6 +368,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+
     return res.json();
   },
 
@@ -383,6 +384,38 @@ export const api = {
   async logout() {
     const res = await request(`${API_BASE}/auth/logout`, {
       method: 'POST',
+    });
+    return res.json();
+  },
+
+
+  async changePassword({ currentPassword, newPassword, confirmPassword }) {
+    const res = await request(`${API_BASE}/auth/change-password`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
+      }),
+    });
+    return res.json();
+  },
+
+  async googleAuth(credential) {
+    const res = await request(`${API_BASE}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+    return res.json();
+  },
+
+  async linkGoogle(credential) {
+    const res = await request(`${API_BASE}/auth/google/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
     });
     return res.json();
   },
