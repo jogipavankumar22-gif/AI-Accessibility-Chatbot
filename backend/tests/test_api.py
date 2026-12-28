@@ -589,53 +589,95 @@ def test_intent_recognition_multilingual_validation_and_camera_guidance():
     assert "dark" in cam_data["guidance_text"].lower()
 
 
-def test_page_awareness_intents_overview_and_bkt_skills():
-    # Multilingual page awareness intents
+def test_voice_navigation_intents_and_bkt_skills():
+    # Navigation, go back, and feature-specific result/error reading intents
     for transcript, expected_action in [
-        ("Read the page", "read_page"),
-        ("Give me an overview of this page", "page_overview"),
-        ("Where am I?", "where_am_i"),
-        ("What can I do here?", "list_actions"),
-        ("List available buttons", "list_buttons"),
-        ("Read the headings", "read_headings"),
+        ("Open Dashboard", "navigate"),
+        ("Go back", "navigate"),
         ("Read the results", "read_results"),
-        ("Next section", "next_section"),
-        ("Previous section", "prev_section"),
-        ("Skip this section", "skip_section"),
-        ("Repeat this section", "repeat_section"),
-        ("Read from the beginning", "read_from_beginning"),
         ("Read the error message", "read_error"),
-        ("పేజీ చదువు", "read_page"),
-        ("पूरा पृष्ठ पढ़ो", "read_page"),
+        ("Stop speaking", "stop_speech"),
+        ("డ్యాష్‌బోర్డ్ తెరువు", "navigate"),
+        ("डैशबोर्ड खोलो", "navigate"),
     ]:
         res = client.post("/navigation/intent", json={"transcript": transcript, "current_route": "/reader"})
         assert res.status_code == 200
         assert res.json()["action"] == expected_action
 
-    # Grounded page overview (deterministic fallback + Gemini)
-    ov_res = client.post(
-        "/navigation/page-overview",
-        json={
-            "page_name": "Smart Document Reader",
-            "route": "/reader",
-            "purpose": "Extract and translate documents.",
-            "state_summary": "Your document has been translated into Telugu.",
-            "sections": ["Uploaded Document", "Translated Text"],
-            "available_actions": ["Read the page", "Translate"],
-            "suggested_command": "Say Read the results.",
-            "language": "en",
-            "guidance_level": "intermediate",
-        },
-    )
-    assert ov_res.status_code == 200
-    assert "Smart Document Reader" in ov_res.json()["overview_text"]
-    assert "Telugu" in ov_res.json()["overview_text"]
+    # Generic Read the Page is removed from ACTION_REGISTRY
+    from app.services.intent_service import ACTION_REGISTRY
+    assert "read_page" not in ACTION_REGISTRY
+    assert "next_section" not in ACTION_REGISTRY
 
-    # BKT tracks new page awareness skills independently
+    # Settings and History variations (English, Telugu, Hindi) must resolve deterministically
+    for settings_cmd in [
+        "Open Settings",
+        "Go to Settings",
+        "Move to Settings",
+        "Navigate to Settings",
+        "Show Settings",
+        "Open Accessibility Settings",
+        "Take me to Settings",
+        "Settings",
+        "సెట్టింగ్స్ తెరువు",
+        "सेटिंग्स खोलो",
+    ]:
+        r = client.post("/navigation/intent", json={"transcript": settings_cmd, "current_route": "/dashboard"})
+        assert r.status_code == 200
+        assert r.json()["action"] == "navigate"
+        assert r.json()["parameters"]["route"] == "/settings"
+        assert r.json()["source"] == "deterministic"
+
+    for history_cmd in [
+        "Open History",
+        "Go to History",
+        "Move to History",
+        "Navigate to History",
+        "Show History",
+        "Open Conversation History",
+        "Show my previous conversations",
+        "Take me to History",
+        "History",
+        "చరిత్ర చూపించు",
+        "इतिहास खोलो",
+    ]:
+        r = client.post("/navigation/intent", json={"transcript": history_cmd, "current_route": "/dashboard"})
+        assert r.status_code == 200
+        assert r.json()["action"] == "navigate"
+        assert r.json()["parameters"]["route"] == "/history"
+        assert r.json()["source"] == "deterministic"
+
+    # BKT retains core 12 skills independently
     bkt_res = client.post(
         "/bkt/observe",
-        json={"user_id": "pa-user", "skill_id": "page_content_reading", "correct": True},
+        json={"user_id": "nav-user", "skill_id": "document_reading", "correct": True},
     )
     assert bkt_res.status_code == 200
-    assert bkt_res.json()["skills"]["page_content_reading"]["mastery"] == 0.6
-    assert bkt_res.json()["skills"]["section_navigation"]["mastery"] == 0.2
+    assert bkt_res.json()["skills"]["document_reading"]["mastery"] == 0.6
+    assert bkt_res.json()["skills"]["basic_navigation"]["mastery"] == 0.2
+
+
+def test_auth_signup_and_login():
+    # Short password rejected
+    bad_pw = client.post("/auth/signup", json={"email": "student@example.com", "password": "123"})
+    assert bad_pw.status_code == 400
+    assert "8 characters" in bad_pw.json()["detail"]
+
+    # Valid signup
+    su_res = client.post("/auth/signup", json={"email": "student@example.com", "password": "password123"})
+    assert su_res.status_code == 200
+    assert su_res.json()["email"] == "student@example.com"
+    assert su_res.json()["token"]
+
+    # Duplicate signup rejected
+    dup_res = client.post("/auth/signup", json={"email": "student@example.com", "password": "password123"})
+    assert dup_res.status_code == 409
+
+    # Wrong password rejected
+    bad_login = client.post("/auth/login", json={"email": "student@example.com", "password": "wrongpassword"})
+    assert bad_login.status_code == 401
+
+    # Valid login
+    ok_login = client.post("/auth/login", json={"email": "student@example.com", "password": "password123"})
+    assert ok_login.status_code == 200
+    assert ok_login.json()["user_id"] == su_res.json()["user_id"]

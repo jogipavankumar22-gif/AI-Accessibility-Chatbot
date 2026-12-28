@@ -9,9 +9,10 @@
 ## Supported Voice Commands (English, Telugu, Hindi)
 
 ### 1. Navigation & Scrolling
-- `Open Home` / `Open Dashboard` / `Open AI Vision` / `Open Document Reader` / `Open Voice Assistant` / `Open History` / `Open Settings` / `Open Tools`
-- Telugu examples: `డాష్‌బోర్డ్ తెరువు`, `సెట్టింగ్స్ తెరువు`
-- Hindi examples: `डैशबोर्ड खोलो`, `सेटिंग्स खोलो`
+- `Open Home` / `Open Dashboard` / `Open AI Vision` / `Open Document Reader` / `Open Voice Assistant` / `Open History` / `Open Settings` / `Open Tools` / `Go back`
+- Telugu examples: `డాష్‌బోర్డ్ తెరువు`, `సెట్టింగ్స్ తెరువు`, `వెనక్కి`
+- Hindi examples: `डैशबोर्ड खोलो`, `सेटिंग्स खोलो`, `पीछे जाओ`
+- Voice navigation speaks one concise, BKT-adapted overview of the destination page. Manual sidebar/keyboard navigation does not trigger spoken overviews.
 - Scrolling: `Scroll down`, `Scroll up`, `Scroll to top`, `Scroll to bottom`
 
 ### 2. Camera & AI Image Assistant (`/vision`)

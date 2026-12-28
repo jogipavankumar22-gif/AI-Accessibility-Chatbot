@@ -274,3 +274,15 @@ class PageOverviewRequest(BaseModel):
 class PageOverviewResponse(BaseModel):
     overview_text: str
     source: str = "deterministic"  # deterministic | gemini
+
+
+class AuthRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user_id: str
+    email: str
+    name: str

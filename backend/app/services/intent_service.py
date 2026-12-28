@@ -147,69 +147,14 @@ ACTION_REGISTRY: Dict[str, Dict[str, Any]] = {
         "skill_id": "voice_questions",
         "requires_confirmation": False,
     },
-    "read_page": {
-        "target_feature": "page_awareness",
-        "skill_id": "page_content_reading",
-        "requires_confirmation": False,
-    },
-    "page_overview": {
-        "target_feature": "page_awareness",
-        "skill_id": "page_overview_requests",
-        "requires_confirmation": False,
-    },
-    "where_am_i": {
-        "target_feature": "page_awareness",
-        "skill_id": "feature_navigation",
-        "requires_confirmation": False,
-    },
-    "list_actions": {
-        "target_feature": "page_awareness",
-        "skill_id": "action_discovery",
-        "requires_confirmation": False,
-    },
-    "list_buttons": {
-        "target_feature": "page_awareness",
-        "skill_id": "action_discovery",
-        "requires_confirmation": False,
-    },
-    "read_headings": {
-        "target_feature": "page_awareness",
-        "skill_id": "page_structure_understanding",
-        "requires_confirmation": False,
-    },
     "read_results": {
-        "target_feature": "page_awareness",
-        "skill_id": "page_content_reading",
-        "requires_confirmation": False,
-    },
-    "next_section": {
-        "target_feature": "page_awareness",
-        "skill_id": "section_navigation",
-        "requires_confirmation": False,
-    },
-    "prev_section": {
-        "target_feature": "page_awareness",
-        "skill_id": "section_navigation",
-        "requires_confirmation": False,
-    },
-    "skip_section": {
-        "target_feature": "page_awareness",
-        "skill_id": "section_navigation",
-        "requires_confirmation": False,
-    },
-    "repeat_section": {
-        "target_feature": "page_awareness",
-        "skill_id": "section_navigation",
-        "requires_confirmation": False,
-    },
-    "read_from_beginning": {
-        "target_feature": "page_awareness",
-        "skill_id": "section_navigation",
+        "target_feature": "speech",
+        "skill_id": "speech_controls",
         "requires_confirmation": False,
     },
     "read_error": {
-        "target_feature": "page_awareness",
-        "skill_id": "page_content_reading",
+        "target_feature": "speech",
+        "skill_id": "speech_controls",
         "requires_confirmation": False,
     },
 }
@@ -217,12 +162,13 @@ ACTION_REGISTRY: Dict[str, Dict[str, Any]] = {
 _ROUTE_PATTERNS = [
     (re.compile(r"(\b(?:home|landing|main page)\b|హోమ్|होम|मुख्य पृष्ठ)", re.I), "/", "Home"),
     (re.compile(r"(\bdashboard\b|డాష్‌బోర్డ్|డ్యాష్‌బోర్డ్|डैशबोर्ड)", re.I), "/dashboard", "Dashboard"),
-    (re.compile(r"(\b(?:vision|image assistant|ai vision|describe image)\b|చిత్రం|तस्वीर)", re.I), "/vision", "AI Vision"),
-    (re.compile(r"(\b(?:document reader|doc reader|reader|ocr|read document)\b|డాక్యుమెంట్|दस्तावेज़)", re.I), "/reader", "Smart Document Reader"),
+    (re.compile(r"(\b(?:ai image assistant|image assistant|ai vision|vision|describe image)\b|చిత్రం|तस्वीर)", re.I), "/vision", "AI Image Assistant"),
+    (re.compile(r"(\b(?:smart document reader|document reader|doc reader|reader|ocr|read document)\b|డాక్యుమెంట్|दस्तावेज़)", re.I), "/reader", "Smart Document Reader"),
     (re.compile(r"(\b(?:voice assistant|voice page)\b|వాయిస్|वॉइस)", re.I), "/voice", "Voice Assistant"),
-    (re.compile(r"(\b(?:history|saved items)\b|చరిత్ర|इतिहास)", re.I), "/history", "History"),
-    (re.compile(r"(\b(?:settings|preferences)\b|సెట్టింగ్స్|सेटिंग्स)", re.I), "/settings", "Settings"),
-    (re.compile(r"(\b(?:tools|extra tools|currency|handwriting|sos)\b|టూల్స్|उपकरण)", re.I), "/tools", "Extra Tools"),
+    (re.compile(r"(\b(?:conversation history|previous conversations|saved items|history)\b|చరిత్ర|इतिहास)", re.I), "/history", "History"),
+    (re.compile(r"(\b(?:accessibility settings|settings|preferences)\b|సెట్టింగ్స్|सेटिंग्स)", re.I), "/settings", "Settings"),
+    (re.compile(r"(\b(?:smart currency reader|currency reader|handwriting reader|document summarizer|summarizer|extra tools|tools|currency|handwriting|sos)\b|టూల్స్|उपकरण)", re.I), "/tools", "Extra Tools"),
+    (re.compile(r"(\b(?:quick multilingual translator|multilingual translator|translator)\b)", re.I), "/dashboard", "Dashboard"),
 ]
 
 _LANG_MAP = {
@@ -254,35 +200,18 @@ def _match_deterministic(transcript: str, current_route: str) -> Optional[Dict[s
     # Help & Repeat
     if re.search(r"\b(help|what can i say|available commands|list available commands|commands)\b|సహాయం|मदद", lower):
         return _build_intent("help_commands", "help_commands", {})
-    if re.search(r"\b(repeat this section|repeat section)\b|ఈ విభాగం మళ్ళీ|यह अनुभाग दोहराएं", lower):
-        return _build_intent("repeat_section", "repeat_section", {})
     if re.search(r"\b(repeat the last announcement|repeat last announcement|say that again|repeat)\b|మళ్ళీ చెప్పు|दोहराएं", lower):
         return _build_intent("repeat_announcement", "repeat_announcement", {})
 
-    # Page Awareness & Section Reading Commands (English, Telugu, Hindi)
-    if re.search(r"\b(where am i|which page|current page)\b|నేను ఎక్కడ ఉన్నాను|मैं कहाँ हूँ", lower):
-        return _build_intent("where_am_i", "where_am_i", {})
-    if re.search(r"\b(what can i do here|available actions|list actions)\b|ఇక్కడ నేను ఏమి చేయగలను|यहाँ मैं क्या कर सकता हूँ", lower):
-        return _build_intent("list_actions", "list_actions", {})
-    if re.search(r"\b(list available buttons|list buttons|what buttons)\b|బటన్లు|बटन", lower):
-        return _build_intent("list_buttons", "list_buttons", {})
-    if re.search(r"\b(read the headings|read headings|list headings)\b|శీర్షికలు|शीर्षक", lower):
-        return _build_intent("read_headings", "read_headings", {})
+    # Feature-specific result & error reading
     if re.search(r"\b(read the results|read results|read output|read response)\b|ఫలితాలు|परिणाम", lower):
         return _build_intent("read_results", "read_results", {})
     if re.search(r"\b(read the error message|read error|what is the error)\b|లోపం|त्रुटि", lower):
         return _build_intent("read_error", "read_error", {})
-    if re.search(r"\b(next section|skip this section|skip section|తదుపరి విభాగం|अगला अनुभाग)\b", lower) or "తదుపరి విభాగం" in lower or "अगला अनुभाग" in lower:
-        action = "skip_section" if "skip" in lower else "next_section"
-        return _build_intent(action, action, {})
-    if re.search(r"\b(previous section|last section)\b|మునుపటి విభాగం|पिछला अनुभाग", lower):
-        return _build_intent("prev_section", "prev_section", {})
-    if re.search(r"\b(read from the beginning|read from start|start over reading)\b|మొదటి నుండి|शुरू से पढ़ो", lower):
-        return _build_intent("read_from_beginning", "read_from_beginning", {})
-    if re.search(r"\b(overview|explain this page|what is on this page|summarize this page)\b|ఈ పేజీ గురించి|इस पृष्ठ का सारांश", lower):
-        return _build_intent("page_overview", "page_overview", {})
-    if re.search(r"\b(read the page|read this page|read the entire page|read entire page)\b|పేజీ చదువు|पूरा पृष्ठ पढ़ो", lower):
-        return _build_intent("read_page", "read_page", {})
+
+    # Go back
+    if re.search(r"\b(go back|previous page|back)\b|వెనక్కి|पीछे जाओ", lower):
+        return _build_intent("navigate", "navigate", {"route": "__back__", "label": "previous page"})
 
     # Speech controls
     if re.search(r"\b(stop speaking|stop reading|be quiet|shut up|mute|ఆపు|बंद करो)\b", lower):
@@ -291,7 +220,7 @@ def _match_deterministic(transcript: str, current_route: str) -> Optional[Dict[s
         return _build_intent("pause_speech", "pause_speech", {})
     if re.search(r"\b(resume speech|resume reading|continue reading|resume|కొనసాగించు|फिर से शुरू)\b", lower):
         return _build_intent("resume_speech", "resume_speech", {})
-    if re.search(r"\b(read aloud|read this|speak|read page|చదువు|पढ़कर सुनाओ)\b", lower):
+    if re.search(r"\b(read aloud|read this|speak|చదువు|पढ़कर सुनाओ)\b", lower):
         return _build_intent("read_aloud", "read_aloud", {})
     if re.search(r"\b(speak faster|faster|speed up)\b", lower):
         return _build_intent("set_speech_speed", "set_speech_speed", {"delta": 0.25})
@@ -345,10 +274,26 @@ def _match_deterministic(transcript: str, current_route: str) -> Optional[Dict[s
     if re.search(r"\b(delete history|clear history|delete item)\b", lower) and current_route == "/history":
         return _build_intent("delete_history", "delete_history", {})
 
-    # Navigation
-    if re.search(r"(\b(?:open|go to|navigate|show|switch to)\b|తెరువు|खोलो|जाओ)", lower):
+    # Navigation (supports open, go to, move to, navigate to, show, take me to, switch to, or bare page names)
+    nav_verb = re.search(
+        r"(\b(?:open|go to|go|move to|navigate to|navigate|show|switch to|take me to|visit|view)\b|తెరువు|వెళ్ళు|చూపించు|చూపు|खोलो|जाओ|दिखाओ)",
+        lower,
+    )
+    if nav_verb:
         for pattern, route, label in _ROUTE_PATTERNS:
             if pattern.search(text):
+                return _build_intent("navigate", "navigate", {"route": route, "label": label})
+
+    # Bare single-phrase page requests (e.g. "Settings", "History", "Dashboard")
+    stripped_clean = re.sub(r"[.!?,]+$", "", lower).strip()
+    if stripped_clean in (
+        "home", "dashboard", "settings", "accessibility settings", "history",
+        "conversation history", "previous conversations", "ai vision", "vision",
+        "document reader", "smart document reader", "voice assistant", "tools",
+        "extra tools", "translator", "currency reader", "handwriting reader", "summarizer",
+    ):
+        for pattern, route, label in _ROUTE_PATTERNS:
+            if pattern.search(stripped_clean):
                 return _build_intent("navigate", "navigate", {"route": route, "label": label})
 
     return None
@@ -395,7 +340,7 @@ def _validate_intent(raw_intent: Dict[str, Any], original_transcript: str) -> Di
 
     if action == "navigate":
         route = params.get("route")
-        if route not in spec["allowed_routes"]:
+        if route != "__back__" and route not in spec["allowed_routes"]:
             return {
                 "intent_id": "ambiguous_navigation",
                 "target_feature": "navigation",

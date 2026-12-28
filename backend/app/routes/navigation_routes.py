@@ -16,6 +16,7 @@ from app.services.bkt_service import bkt_service
 from app.services.camera_guidance_service import analyze_camera_frame
 from app.services.gemini_client import generate_gemini_text
 from app.services.intent_service import intent_service
+from app.utils.metrics import BKT_UPDATES_TOTAL, VOICE_NAVIGATION_TOTAL
 
 router = APIRouter(tags=["Audio Navigation & BKT"])
 
@@ -27,6 +28,10 @@ async def recognize_intent(payload: VoiceIntentRequest):
         current_route=payload.current_route,
         language=payload.language,
     )
+    VOICE_NAVIGATION_TOTAL.labels(
+        action=str(result.get("action", "unknown")),
+        source=str(result.get("source", "deterministic")),
+    ).inc()
     return VoiceIntentResponse(**result)
 
 
@@ -44,6 +49,10 @@ async def observe_bkt_skill(payload: BKTObservationRequest):
         correct=payload.correct,
         event_type=payload.event_type,
     )
+    BKT_UPDATES_TOTAL.labels(
+        skill_id=payload.skill_id,
+        outcome="correct" if payload.correct else "incorrect",
+    ).inc()
     return BKTProfileResponse(**result)
 
 

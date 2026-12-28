@@ -266,4 +266,22 @@ export const api = {
     });
     return res.json();
   },
+
+  async login({ email, password }) {
+    const res = await request(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    return res.json();
+  },
+
+  async signup({ email, password }) {
+    const res = await request(`${API_BASE}/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    return res.json();
+  },
 };

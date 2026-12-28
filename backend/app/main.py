@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.config.settings import get_settings
 from app.database.mongodb import db_manager
-from app.routes import conversation_routes, document_routes, navigation_routes, system_routes, vision_routes
+from app.routes import auth_routes, conversation_routes, document_routes, navigation_routes, system_routes, vision_routes
 from app.utils.metrics import HTTP_REQUEST_DURATION, HTTP_REQUESTS_TOTAL
 
 
@@ -47,6 +47,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(system_routes.router)
+    app.include_router(auth_routes.router)
     app.include_router(vision_routes.router)
     app.include_router(document_routes.router)
     app.include_router(conversation_routes.router)

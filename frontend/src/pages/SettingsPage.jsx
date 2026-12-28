@@ -4,6 +4,7 @@ import { useAccessibility } from '../context/AccessibilityContext';
 import { useAudioNavigation } from '../context/AudioNavigationContext';
 import { useSpeech } from '../hooks/useSpeech';
 import { SpeechControls } from '../components/SpeechControls';
+import { AUTO_LISTEN_UTTERANCE_MS } from '../services/actionRegistry';
 
 const PHONE_REGEX = /^\+?[0-9\s\-().]{7,20}$/;
 
@@ -467,7 +468,9 @@ export function SettingsPage() {
             <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[#0F2347]">Continuous Listening (Opt-In)</p>
-                <p className="vm-muted text-xs text-slate-600">Auto-stop after 6s per utterance</p>
+                <p className="vm-muted text-xs text-slate-600">
+                  Auto-stop after {AUTO_LISTEN_UTTERANCE_MS / 1000}s per utterance
+                </p>
               </div>
               <button
                 type="button"
@@ -484,31 +487,6 @@ export function SettingsPage() {
                 }`}
               >
                 {preferences.continuous_listening ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 md:col-span-2">
-              <div className="min-w-0">
-                <p className="font-bold text-sm text-[#0F2347]">Automatic Page Overview</p>
-                <p className="vm-muted text-xs text-slate-600">
-                  Automatically speak a context-aware page overview when navigating to a new page
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label="Toggle Automatic Page Overview"
-                aria-checked={preferences.auto_page_overview}
-                onClick={() =>
-                  handleChange({ auto_page_overview: !preferences.auto_page_overview })
-                }
-                className={`h-11 px-4 rounded-xl font-bold text-sm shrink-0 transition-colors ${
-                  preferences.auto_page_overview
-                    ? 'bg-teal-600 text-white'
-                    : 'bg-slate-200 text-slate-800'
-                }`}
-              >
-                {preferences.auto_page_overview ? 'ON' : 'OFF'}
               </button>
             </div>
           </div>

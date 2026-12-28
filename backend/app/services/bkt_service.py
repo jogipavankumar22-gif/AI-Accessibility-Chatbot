@@ -23,13 +23,6 @@ SKILL_LABELS: Dict[str, str] = {
     "speech_controls": "Speech Controls",
     "accessibility_settings": "Accessibility Settings",
     "history_navigation": "History Navigation",
-    "page_structure_understanding": "Page Structure Understanding",
-    "page_overview_requests": "Page Overview Requests",
-    "page_content_reading": "Page Content Reading",
-    "section_navigation": "Section Navigation",
-    "audio_playback_control": "Audio Playback Control",
-    "action_discovery": "Action Discovery",
-    "feature_navigation": "Feature Navigation",
 }
 
 # Events that must NEVER affect mastery probabilities

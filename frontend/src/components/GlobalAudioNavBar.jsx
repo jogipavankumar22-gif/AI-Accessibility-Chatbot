@@ -8,10 +8,6 @@ import {
   Check,
   X,
   Volume2,
-  BookOpen,
-  Info,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 import { useAccessibility } from '../context/AccessibilityContext';
 import { AUDIO_STATES, useAudioNavigation } from '../context/AudioNavigationContext';
@@ -37,11 +33,7 @@ export function GlobalAudioNavBar() {
     helpOpen,
     setHelpOpen,
     helpCommands,
-    readingCursor,
     announce,
-    readPage,
-    readPageOverview,
-    readSectionAt,
     toggleListening,
     stopSpeaking,
     confirmPending,
@@ -94,54 +86,6 @@ export function GlobalAudioNavBar() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={readPage}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold min-h-[38px]"
-            aria-label="Read the entire page aloud"
-          >
-            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Read Page</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={readPageOverview}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold min-h-[38px]"
-            aria-label="Hear page overview"
-          >
-            <Info className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-            <span>Overview</span>
-          </button>
-
-          {readingCursor?.active && readingCursor.totalSections > 0 && (
-            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
-              <button
-                type="button"
-                onClick={() => readSectionAt(Math.max(0, readingCursor.sectionIndex - 1))}
-                disabled={readingCursor.sectionIndex <= 0}
-                className="p-1 rounded hover:bg-white disabled:opacity-40"
-                aria-label="Previous section"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="font-semibold px-1">
-                {readingCursor.sectionIndex + 1}/{readingCursor.totalSections}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  readSectionAt(Math.min(readingCursor.totalSections - 1, readingCursor.sectionIndex + 1))
-                }
-                disabled={readingCursor.sectionIndex >= readingCursor.totalSections - 1}
-                className="p-1 rounded hover:bg-white disabled:opacity-40"
-                aria-label="Next section"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
           {isSpeaking && (
             <button
               type="button"

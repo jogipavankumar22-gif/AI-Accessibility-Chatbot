@@ -89,6 +89,12 @@ export function LandingPage() {
             >
               <span>Accessibility Settings</span>
             </Link>
+            <Link
+              to="/login"
+              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-base min-h-[48px] transition-colors"
+            >
+              <span>Sign In</span>
+            </Link>
           </div>
         </div>
       </section>

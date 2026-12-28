@@ -14,8 +14,11 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import { useAccessibility } from '../context/AccessibilityContext';
+import { useAuth } from '../context/AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GlobalAudioNavBar } from './GlobalAudioNavBar';
 
@@ -42,6 +45,7 @@ export function Layout({ children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { preferences } = useAccessibility();
+  const { user, logout } = useAuth();
 
   return (
     <div
@@ -115,7 +119,29 @@ export function Layout({ children }) {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="p-4 border-t border-white/10 text-xs text-slate-300 shrink-0">
+          <div className="p-4 border-t border-white/10 text-xs text-slate-300 shrink-0 space-y-2">
+            {user ? (
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <span className="truncate text-white font-medium">{user.email}</span>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white shrink-0"
+                  aria-label="Sign out"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <NavLink
+                to="/login"
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold transition-colors"
+              >
+                <LogIn className="w-4 h-4 text-teal-300" aria-hidden="true" />
+                <span>Sign In</span>
+              </NavLink>
+            )}
             <p className="font-semibold text-teal-300">Accessibility First</p>
             <p className="mt-1">Keyboard & screen-reader ready</p>
           </div>

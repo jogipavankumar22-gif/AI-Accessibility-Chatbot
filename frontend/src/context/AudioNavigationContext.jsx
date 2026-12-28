@@ -3,8 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAccessibility } from './AccessibilityContext';
 import { useSpeech } from '../hooks/useSpeech';
 import { api, extractErrorMessage } from '../services/api';
-import { ACTION_SPEC, HELP_COMMAND_LIST, ROUTE_TITLES } from '../services/actionRegistry';
-import { buildPageSnapshot } from '../services/pageAwareness';
+import { ACTION_SPEC, AUTO_LISTEN_UTTERANCE_MS, HELP_COMMAND_LIST, ROUTE_TITLES } from '../services/actionRegistry';
 
 const AudioNavigationContext = createContext(null);
 
@@ -19,6 +18,31 @@ export const AUDIO_STATES = {
   ERROR_RECOVERY: 'error_recovery',
 };
 
+function buildDeterministicOverview(route, meta, guidanceLevel) {
+  const pageName = meta?.pageName || ROUTE_TITLES[route] || 'VisionMate';
+  const purpose = (meta?.purpose || '').trim();
+  const actions = Array.isArray(meta?.availableActions) ? meta.availableActions.slice(0, 4) : [];
+  const suggested = (meta?.suggestedCommand || '').trim();
+
+  if (guidanceLevel === 'advanced') {
+    return `${pageName}. ${purpose}`.trim();
+  }
+
+  if (guidanceLevel === 'beginner') {
+    const parts = [pageName];
+    if (purpose) parts.push(purpose);
+    if (actions.length > 0) parts.push(`Available actions include ${actions.join(', ')}.`);
+    if (suggested) parts.push(suggested);
+    return parts.join(' ');
+  }
+
+  // intermediate
+  const parts = [pageName];
+  if (purpose) parts.push(purpose);
+  if (actions.length > 0) parts.push(`You can ${actions.join(', ')}.`);
+  return parts.join(' ');
+}
+
 export function AudioNavigationProvider({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -30,16 +54,9 @@ export function AudioNavigationProvider({ children }) {
   const [liveRegionText, setLiveRegionText] = useState('');
   const [lastTranscript, setLastTranscript] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
-  const [pendingConfirmation, setPendingConfirmation] = useState(null); // { intent, prompt }
+  const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [bktProfile, setBktProfile] = useState(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [readingCursor, setReadingCursor] = useState({
-    route: '/',
-    sectionIndex: 0,
-    totalSections: 0,
-    currentHeading: '',
-    active: false,
-  });
 
   const pageHandlersRef = useRef({});
   const pageMetadataRef = useRef({});
@@ -47,6 +64,14 @@ export function AudioNavigationProvider({ children }) {
   const chunksRef = useRef([]);
   const isSpeakingRef = useRef(false);
   const continuousTimerRef = useRef(null);
+  const autoResumeTimerRef = useRef(null);
+  const cancelledRecordingRef = useRef(false);
+  const manualStopRef = useRef(false);
+
+  // Voice-only navigation tracking (prevents double speaking & StrictMode duplicates)
+  const navSeqRef = useRef(0);
+  const pendingVoiceNavRef = useRef(null); // { id: number, targetRoute: string }
+  const handledNavIdRef = useRef(0);
 
   useEffect(() => {
     isSpeakingRef.current = speech.status === 'playing' || speech.status === 'loading';
@@ -61,7 +86,6 @@ export function AudioNavigationProvider({ children }) {
     }
   }, [speech.status]);
 
-  // Load BKT profile on mount
   const refreshBktProfile = useCallback(async () => {
     try {
       const profile = await api.getBktProfile();
@@ -117,7 +141,7 @@ export function AudioNavigationProvider({ children }) {
       const shouldSpeak =
         forceSpeak || (preferences.audio_navigation_enabled && preferences.auto_announcements);
       if (shouldSpeak) {
-        // Avoid duplicate screen-reader + TTS chatter when TTS speaks
+        // Clear aria-live text when TTS speaks so screen reader + TTS do not overlap
         setLiveRegionText('');
         await speech.speak(text, langOverride || preferences.preferred_language);
       } else {
@@ -126,24 +150,6 @@ export function AudioNavigationProvider({ children }) {
     },
     [preferences.audio_navigation_enabled, preferences.auto_announcements, preferences.preferred_language, speech]
   );
-
-  // Announce page changes
-  useEffect(() => {
-    const title = ROUTE_TITLES[location.pathname] || 'VisionMate';
-    if (!preferences.audio_navigation_enabled || !preferences.auto_announcements) {
-      setLiveRegionText(`Navigated to ${title}`);
-      return;
-    }
-    const level = getGuidanceLevel('basic_navigation');
-    let msg = `${title}.`;
-    if (level === 'beginner') {
-      msg = `Opened ${title}. Press Alt plus M to speak a command, or say Help to hear available actions.`;
-    } else if (level === 'intermediate') {
-      msg = `Opened ${title}.`;
-    }
-    setLastAnnouncement(msg);
-    setLiveRegionText(msg);
-  }, [location.pathname, preferences.audio_navigation_enabled, preferences.auto_announcements, getGuidanceLevel]);
 
   const registerPageHandlers = useCallback((route, handlers) => {
     pageHandlersRef.current[route] = handlers;
@@ -159,101 +165,41 @@ export function AudioNavigationProvider({ children }) {
     };
   }, []);
 
-  const getCurrentSnapshot = useCallback(() => {
-    return buildPageSnapshot(location.pathname, pageMetadataRef.current[location.pathname] || {});
-  }, [location.pathname]);
-
-  const readSectionAt = useCallback(
-    async (index) => {
-      const snapshot = getCurrentSnapshot();
-      const total = snapshot.sections.length;
-      if (total === 0) {
-        await announce(`You are on ${snapshot.pageName}. No readable sections found.`, { forceSpeak: true });
-        return;
-      }
-      const clamped = Math.max(0, Math.min(index, total - 1));
-      const sec = snapshot.sections[clamped];
-      if (sec.element && typeof sec.element.scrollIntoView === 'function') {
-        sec.element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-      setReadingCursor({
-        route: location.pathname,
-        sectionIndex: clamped,
-        totalSections: total,
-        currentHeading: sec.heading,
-        active: true,
-      });
-      await announce(`Section ${clamped + 1} of ${total}: ${sec.heading}. ${sec.text}`, {
-        forceSpeak: true,
-      });
-    },
-    [announce, getCurrentSnapshot, location.pathname]
-  );
-
-  const readPage = useCallback(async () => {
-    const snapshot = getCurrentSnapshot();
-    const parts = [snapshot.pageName];
-    if (snapshot.stateSummary) parts.push(snapshot.stateSummary);
-    snapshot.sections.forEach((sec, idx) => {
-      parts.push(`Section ${idx + 1}: ${sec.heading}. ${sec.text}`);
-    });
-    if (snapshot.resultsText) {
-      parts.push(`Current results: ${snapshot.resultsText}`);
-    }
-    if (snapshot.errorText) {
-      parts.push(`Error notice: ${snapshot.errorText}`);
-    }
-    setReadingCursor({
-      route: location.pathname,
-      sectionIndex: 0,
-      totalSections: snapshot.sections.length,
-      currentHeading: snapshot.sections[0]?.heading || snapshot.pageName,
-      active: snapshot.sections.length > 0,
-    });
-    await announce(parts.join('. '), { forceSpeak: true });
-    await recordObservation('page_content_reading', true);
-  }, [announce, getCurrentSnapshot, location.pathname, recordObservation]);
-
-  const readPageOverview = useCallback(async () => {
-    const snapshot = getCurrentSnapshot();
-    const level = getGuidanceLevel('page_overview_requests');
-    try {
-      const res = await api.getPageOverview({
-        page_name: snapshot.pageName,
-        route: snapshot.route,
-        purpose: snapshot.purpose,
-        state_summary: snapshot.stateSummary,
-        sections: snapshot.sections.map((s) => s.heading),
-        available_actions: snapshot.availableActions,
-        suggested_command: snapshot.suggestedCommand,
-        language: preferences.preferred_language,
-        guidance_level: level,
-      });
-      await announce(res.overview_text, { forceSpeak: true });
-    } catch {
-      const fallback = `${snapshot.pageName}. ${snapshot.purpose} ${snapshot.stateSummary} ${snapshot.suggestedCommand}`.trim();
-      await announce(fallback, { forceSpeak: true });
-    }
-    await recordObservation('page_overview_requests', true);
-  }, [announce, getCurrentSnapshot, getGuidanceLevel, preferences.preferred_language, recordObservation]);
-
-  // Reset reading cursor and optionally announce overview on route change
+  // Speak a single deterministic overview ONLY when arriving via a voice navigation command
   useEffect(() => {
     speech.stop();
-    setReadingCursor({
-      route: location.pathname,
-      sectionIndex: 0,
-      totalSections: 0,
-      currentHeading: '',
-      active: false,
-    });
-    if (preferences.audio_navigation_enabled && preferences.auto_page_overview) {
-      const timer = setTimeout(() => {
-        readPageOverview();
-      }, 250);
-      return () => clearTimeout(timer);
+
+    const pending = pendingVoiceNavRef.current;
+    if (!pending) {
+      // Manual / browser / keyboard navigation: update screen-reader region silently, no TTS
+      const title = ROUTE_TITLES[location.pathname] || 'VisionMate';
+      setLiveRegionText(`${title}`);
+      return undefined;
     }
-    return undefined;
+
+    const matchesRoute =
+      pending.targetRoute === '__back__' || pending.targetRoute === location.pathname;
+    if (!matchesRoute || handledNavIdRef.current === pending.id) {
+      return undefined;
+    }
+
+    const navId = pending.id;
+    const timer = setTimeout(() => {
+      if (handledNavIdRef.current === navId) return;
+      handledNavIdRef.current = navId;
+      pendingVoiceNavRef.current = null;
+
+      if (!preferences.audio_navigation_enabled || !preferences.auto_announcements) {
+        return;
+      }
+
+      const meta = pageMetadataRef.current[location.pathname] || {};
+      const level = getGuidanceLevel('basic_navigation');
+      const overview = buildDeterministicOverview(location.pathname, meta, level);
+      announce(overview, { forceSpeak: true });
+    }, 80);
+
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
 
@@ -263,6 +209,16 @@ export function AudioNavigationProvider({ children }) {
   }, [speech]);
 
   const cancelListeningOrConfirmation = useCallback(() => {
+    manualStopRef.current = true;
+    cancelledRecordingRef.current = true;
+    if (continuousTimerRef.current) {
+      clearTimeout(continuousTimerRef.current);
+      continuousTimerRef.current = null;
+    }
+    if (autoResumeTimerRef.current) {
+      clearTimeout(autoResumeTimerRef.current);
+      autoResumeTimerRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
@@ -286,9 +242,9 @@ export function AudioNavigationProvider({ children }) {
 
       const params = intent.parameters || {};
       const handlers = pageHandlersRef.current[location.pathname] || {};
+      const meta = pageMetadataRef.current[location.pathname] || {};
       const level = getGuidanceLevel(spec.skillId);
 
-      // Sensitive actions always require explicit confirmation regardless of BKT score
       if (spec.requiresConfirmation && !intent._confirmed) {
         const promptText =
           action === 'trigger_sos'
@@ -305,14 +261,20 @@ export function AudioNavigationProvider({ children }) {
         switch (action) {
           case 'navigate': {
             const targetRoute = params.route || '/dashboard';
-            const label = params.label || ROUTE_TITLES[targetRoute] || 'page';
-            navigate(targetRoute);
+            if (targetRoute !== '__back__' && targetRoute === location.pathname) {
+              const label = params.label || ROUTE_TITLES[targetRoute] || 'this page';
+              await announce(`You are already on ${label}.`, { forceSpeak: true });
+              break;
+            }
+            speech.stop();
+            const navId = ++navSeqRef.current;
+            pendingVoiceNavRef.current = { id: navId, targetRoute };
+            if (targetRoute === '__back__') {
+              navigate(-1);
+            } else {
+              navigate(targetRoute);
+            }
             await recordObservation('basic_navigation', true);
-            const msg =
-              level === 'beginner'
-                ? `Opening ${label}. You can ask questions or say Help anytime.`
-                : `Opened ${label}.`;
-            await announce(msg, { forceSpeak: true });
             break;
           }
           case 'scroll': {
@@ -350,9 +312,11 @@ export function AudioNavigationProvider({ children }) {
               }
             } else if (spec.route && location.pathname !== spec.route) {
               const routeName = ROUTE_TITLES[spec.route] || spec.route;
+              const navId = ++navSeqRef.current;
+              pendingVoiceNavRef.current = { id: navId, targetRoute: spec.route };
               navigate(spec.route);
               await announce(
-                `Opening ${routeName}. Please repeat that command once the page is ready.`,
+                `Opening ${routeName}. Repeat that command once ready.`,
                 { forceSpeak: true }
               );
             } else {
@@ -365,12 +329,33 @@ export function AudioNavigationProvider({ children }) {
           case 'read_aloud': {
             if (handlers.read_aloud) {
               await handlers.read_aloud(params);
+            } else if (meta.resultsText) {
+              await announce(meta.resultsText, { forceSpeak: true });
             } else if (lastAnnouncement) {
               await announce(lastAnnouncement, { forceSpeak: true });
             } else {
               await announce('Nothing to read aloud on this page yet.', { forceSpeak: true });
             }
             await recordObservation('speech_controls', true);
+            break;
+          }
+          case 'read_results': {
+            if (meta.resultsText) {
+              await announce(meta.resultsText, { forceSpeak: true });
+            } else {
+              await announce('There are no generated results on this page yet.', { forceSpeak: true });
+            }
+            await recordObservation('speech_controls', true);
+            break;
+          }
+          case 'read_error': {
+            if (meta.errorText) {
+              await announce(`Error: ${meta.errorText}`, { forceSpeak: true });
+            } else if (errorMessage) {
+              await announce(`Error: ${errorMessage}`, { forceSpeak: true });
+            } else {
+              await announce('There are no error messages on this page.', { forceSpeak: true });
+            }
             break;
           }
           case 'pause_speech':
@@ -386,7 +371,10 @@ export function AudioNavigationProvider({ children }) {
             await recordObservation('speech_controls', true);
             break;
           case 'set_speech_speed': {
-            const nextSpeed = Math.min(1.6, Math.max(0.6, Number(preferences.speech_speed || 1.0) + Number(params.delta || 0)));
+            const nextSpeed = Math.min(
+              1.6,
+              Math.max(0.6, Number(preferences.speech_speed || 1.0) + Number(params.delta || 0))
+            );
             await updatePreferences({ speech_speed: Number(nextSpeed.toFixed(1)) });
             await recordObservation('speech_controls', true);
             await announce(`Speech speed set to ${nextSpeed.toFixed(1)}x.`, { forceSpeak: true });
@@ -397,7 +385,9 @@ export function AudioNavigationProvider({ children }) {
               const nextVal = !preferences.high_contrast;
               await updatePreferences({ high_contrast: nextVal });
               await recordObservation('accessibility_settings', true);
-              await announce(`High contrast mode ${nextVal ? 'enabled' : 'disabled'}.`, { forceSpeak: true });
+              await announce(`High contrast mode ${nextVal ? 'enabled' : 'disabled'}.`, {
+                forceSpeak: true,
+              });
             }
             break;
           }
@@ -411,8 +401,8 @@ export function AudioNavigationProvider({ children }) {
           case 'help_commands': {
             setHelpOpen(true);
             const summary =
-              'Available commands: Open Dashboard, AI Vision, Document Reader, History, or Settings. ' +
-              'Scroll down or up. Read aloud, pause, stop speaking. Or ask any question.';
+              'Available commands: Open Dashboard, AI Vision, Document Reader, History, Tools, or Settings. ' +
+              'Scroll down or up. Read aloud, read results, pause, resume, stop speaking. Or ask any question.';
             await announce(summary, { forceSpeak: true });
             break;
           }
@@ -434,89 +424,6 @@ export function AudioNavigationProvider({ children }) {
             await announce(res.reply, { forceSpeak: true });
             break;
           }
-          case 'read_page':
-            await readPage();
-            break;
-          case 'page_overview':
-            await readPageOverview();
-            break;
-          case 'where_am_i': {
-            const snap = getCurrentSnapshot();
-            await recordObservation('feature_navigation', true);
-            await announce(
-              `You are on ${snap.pageName}. ${snap.purpose} ${snap.stateSummary}`.trim(),
-              { forceSpeak: true }
-            );
-            break;
-          }
-          case 'list_actions': {
-            const snap = getCurrentSnapshot();
-            await recordObservation('action_discovery', true);
-            const list = snap.availableActions.length
-              ? snap.availableActions.join(', ')
-              : 'Read the page, Give me an overview, or Help';
-            await announce(`Available actions on ${snap.pageName}: ${list}.`, { forceSpeak: true });
-            break;
-          }
-          case 'list_buttons': {
-            const snap = getCurrentSnapshot();
-            await recordObservation('action_discovery', true);
-            if (!snap.buttons.length) {
-              await announce('No action buttons are visible on this page.', { forceSpeak: true });
-            } else {
-              const desc = snap.buttons
-                .map((b) => (b.disabled ? `${b.label} (disabled)` : b.label))
-                .join(', ');
-              await announce(`Buttons on ${snap.pageName}: ${desc}.`, { forceSpeak: true });
-            }
-            break;
-          }
-          case 'read_headings': {
-            const snap = getCurrentSnapshot();
-            await recordObservation('page_structure_understanding', true);
-            const hText = snap.headings.length
-              ? snap.headings.join(', ')
-              : 'No headings found on this page.';
-            await announce(`Headings on ${snap.pageName}: ${hText}.`, { forceSpeak: true });
-            break;
-          }
-          case 'read_results': {
-            const snap = getCurrentSnapshot();
-            await recordObservation('page_content_reading', true);
-            if (snap.resultsText) {
-              await announce(snap.resultsText, { forceSpeak: true });
-            } else {
-              await announce('There are no generated results on this page yet.', { forceSpeak: true });
-            }
-            break;
-          }
-          case 'read_error': {
-            const snap = getCurrentSnapshot();
-            if (snap.errorText) {
-              await announce(`Error: ${snap.errorText}`, { forceSpeak: true });
-            } else if (errorMessage) {
-              await announce(`Error: ${errorMessage}`, { forceSpeak: true });
-            } else {
-              await announce('There are no error messages on this page.', { forceSpeak: true });
-            }
-            break;
-          }
-          case 'next_section':
-          case 'skip_section':
-            await recordObservation('section_navigation', true);
-            await readSectionAt(readingCursor.active ? readingCursor.sectionIndex + 1 : 0);
-            break;
-          case 'prev_section':
-            await recordObservation('section_navigation', true);
-            await readSectionAt(Math.max(0, readingCursor.sectionIndex - 1));
-            break;
-          case 'repeat_section':
-            await readSectionAt(readingCursor.sectionIndex);
-            break;
-          case 'read_from_beginning':
-            await recordObservation('section_navigation', true);
-            await readSectionAt(0);
-            break;
           default:
             break;
         }
@@ -537,6 +444,7 @@ export function AudioNavigationProvider({ children }) {
       activeMedia,
       announce,
       cancelListeningOrConfirmation,
+      errorMessage,
       getGuidanceLevel,
       lastAnnouncement,
       lastTranscript,
@@ -584,7 +492,6 @@ export function AudioNavigationProvider({ children }) {
           language: preferences.voice_command_language || preferences.preferred_language,
         });
 
-        // Handle confirmation response while awaiting confirmation
         if (pendingConfirmation) {
           if (intent.action === 'confirm_action') {
             await confirmPending();
@@ -624,7 +531,14 @@ export function AudioNavigationProvider({ children }) {
     ]
   );
 
-  const stopListening = useCallback(() => {
+  const stopListening = useCallback((isManual = true) => {
+    if (isManual) {
+      manualStopRef.current = true;
+    }
+    if (continuousTimerRef.current) {
+      clearTimeout(continuousTimerRef.current);
+      continuousTimerRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
@@ -632,9 +546,19 @@ export function AudioNavigationProvider({ children }) {
 
   const startListening = useCallback(async () => {
     if (!preferences.audio_navigation_enabled) return;
-    // Prevent microphone from hearing application's own TTS output
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') return;
     if (isSpeakingRef.current) {
       speech.stop();
+    }
+    manualStopRef.current = false;
+    cancelledRecordingRef.current = false;
+    if (continuousTimerRef.current) {
+      clearTimeout(continuousTimerRef.current);
+      continuousTimerRef.current = null;
+    }
+    if (autoResumeTimerRef.current) {
+      clearTimeout(autoResumeTimerRef.current);
+      autoResumeTimerRef.current = null;
     }
     setErrorMessage('');
 
@@ -649,13 +573,26 @@ export function AudioNavigationProvider({ children }) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
+      let submitted = false;
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (continuousTimerRef.current) {
+          clearTimeout(continuousTimerRef.current);
+          continuousTimerRef.current = null;
+        }
+        if (submitted || cancelledRecordingRef.current) {
+          return;
+        }
         const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        if (!blob || blob.size === 0 || chunksRef.current.length === 0) {
+          setLifecycleState(AUDIO_STATES.IDLE);
+          return;
+        }
+        submitted = true;
         setLifecycleState(AUDIO_STATES.TRANSCRIBING);
         try {
           const stt = await api.speechToText(
@@ -664,7 +601,6 @@ export function AudioNavigationProvider({ children }) {
           );
           await processTranscript(stt.text);
         } catch (err) {
-          // Do NOT penalize BKT mastery on microphone/STT/network errors
           const msg = extractErrorMessage(err, 'Voice transcription failed. Please try again.');
           setErrorMessage(msg);
           setLifecycleState(AUDIO_STATES.ERROR_RECOVERY);
@@ -676,12 +612,12 @@ export function AudioNavigationProvider({ children }) {
       setLifecycleState(AUDIO_STATES.LISTENING);
 
       if (preferences.continuous_listening) {
-        if (continuousTimerRef.current) clearTimeout(continuousTimerRef.current);
         continuousTimerRef.current = setTimeout(() => {
+          continuousTimerRef.current = null;
           if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
             mediaRecorderRef.current.stop();
           }
-        }, 6000);
+        }, AUTO_LISTEN_UTTERANCE_MS);
       }
     } catch (err) {
       const msg = `Microphone permission denied or unavailable: ${err.message}`;
@@ -701,13 +637,48 @@ export function AudioNavigationProvider({ children }) {
 
   const toggleListening = useCallback(() => {
     if (lifecycleState === AUDIO_STATES.LISTENING) {
-      stopListening();
+      stopListening(true);
     } else {
       startListening();
     }
   }, [lifecycleState, startListening, stopListening]);
 
-  // Global keyboard shortcuts (Alt+M: Mic, Alt+R: Repeat, Alt+H: Help, Escape: Stop/Cancel)
+  // Resume auto-listening safely only when idle, not speaking, and not manually stopped
+  useEffect(() => {
+    if (
+      preferences.audio_navigation_enabled &&
+      preferences.continuous_listening &&
+      lifecycleState === AUDIO_STATES.IDLE &&
+      speech.status === 'idle' &&
+      !manualStopRef.current &&
+      !pendingConfirmation &&
+      !errorMessage &&
+      lastTranscript
+    ) {
+      autoResumeTimerRef.current = setTimeout(() => {
+        if (!isSpeakingRef.current && !manualStopRef.current) {
+          startListening();
+        }
+      }, 350);
+      return () => {
+        if (autoResumeTimerRef.current) {
+          clearTimeout(autoResumeTimerRef.current);
+          autoResumeTimerRef.current = null;
+        }
+      };
+    }
+    return undefined;
+  }, [
+    errorMessage,
+    lastTranscript,
+    lifecycleState,
+    pendingConfirmation,
+    preferences.audio_navigation_enabled,
+    preferences.continuous_listening,
+    speech.status,
+    startListening,
+  ]);
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.altKey && e.key.toLowerCase() === 'm') {
@@ -731,6 +702,8 @@ export function AudioNavigationProvider({ children }) {
   useEffect(() => {
     return () => {
       if (continuousTimerRef.current) clearTimeout(continuousTimerRef.current);
+      if (autoResumeTimerRef.current) clearTimeout(autoResumeTimerRef.current);
+      cancelledRecordingRef.current = true;
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
@@ -749,12 +722,9 @@ export function AudioNavigationProvider({ children }) {
         helpOpen,
         setHelpOpen,
         helpCommands: HELP_COMMAND_LIST,
-        readingCursor,
         speech,
         announce,
-        readPage,
-        readPageOverview,
-        readSectionAt,
+        processTranscript,
         startListening,
         stopListening,
         toggleListening,
@@ -770,7 +740,6 @@ export function AudioNavigationProvider({ children }) {
         getGuidanceLevel,
       }}
     >
-      {/* Single ARIA live region for screen readers */}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveRegionText}
       </div>

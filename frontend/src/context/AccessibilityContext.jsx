@@ -20,7 +20,6 @@ export const DEFAULT_PREFERENCES = {
   auto_announcements: true,
   continuous_listening: false,
   voice_command_language: 'en',
-  auto_page_overview: false,
 };
 
 const AccessibilityContext = createContext(null);

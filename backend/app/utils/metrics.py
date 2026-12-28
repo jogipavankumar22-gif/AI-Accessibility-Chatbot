@@ -30,6 +30,18 @@ SPEECH_REQUESTS_TOTAL = Counter(
     ["type", "status"],
 )
 
+VOICE_NAVIGATION_TOTAL = Counter(
+    "visionmate_voice_navigation_total",
+    "Total voice navigation intent recognitions",
+    ["action", "source"],
+)
+
+BKT_UPDATES_TOTAL = Counter(
+    "visionmate_bkt_updates_total",
+    "Total Bayesian Knowledge Tracing skill updates",
+    ["skill_id", "outcome"],
+)
+
 
 def metrics_response():
     return generate_latest(), CONTENT_TYPE_LATEST

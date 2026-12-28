@@ -3,19 +3,31 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AccessibilityProvider } from '../context/AccessibilityContext';
-import { AudioNavigationProvider } from '../context/AudioNavigationContext';
+import { AudioNavigationProvider, useAudioNavigation } from '../context/AudioNavigationContext';
+import { AuthProvider } from '../context/AuthContext';
 import { AppRoutes } from '../App';
 import { Layout } from '../components/Layout';
 import { SpeechControls } from '../components/SpeechControls';
 import { api, extractErrorMessage } from '../services/api';
+import { globalSpeechManager } from '../services/globalSpeechManager';
+import { AUTO_LISTEN_UTTERANCE_MS } from '../services/actionRegistry';
 
-function renderWithRouter(initialPath = '/') {
+const TEST_USER = {
+  token: 'test-token',
+  userId: 'test-user',
+  email: 'student@example.com',
+  name: 'student',
+};
+
+function renderWithRouter(initialPath = '/', initialUser = TEST_USER) {
   return render(
-    <AccessibilityProvider>
-      <MemoryRouter initialEntries={[initialPath]}>
-        <AppRoutes />
-      </MemoryRouter>
-    </AccessibilityProvider>
+    <AuthProvider initialUser={initialUser}>
+      <AccessibilityProvider>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AccessibilityProvider>
+    </AuthProvider>
   );
 }
 
@@ -341,15 +353,17 @@ describe('VisionMate Frontend', () => {
     }
 
     render(
-      <AccessibilityProvider>
-        <MemoryRouter>
-          <AudioNavigationProvider>
-            <Layout>
-              <CrashComponent />
-            </Layout>
-          </AudioNavigationProvider>
-        </MemoryRouter>
-      </AccessibilityProvider>
+      <AuthProvider>
+        <AccessibilityProvider>
+          <MemoryRouter>
+            <AudioNavigationProvider>
+              <Layout>
+                <CrashComponent />
+              </Layout>
+            </AudioNavigationProvider>
+          </MemoryRouter>
+        </AccessibilityProvider>
+      </AuthProvider>
     );
 
     expect(screen.getByLabelText('Primary Navigation')).toBeInTheDocument();
@@ -374,24 +388,141 @@ describe('VisionMate Frontend', () => {
     expect(screen.queryByRole('dialog', { name: /Available Voice Commands/i })).not.toBeInTheDocument();
   });
 
-  it('provides Read Page and Overview controls in GlobalAudioNavBar and Automatic Page Overview in Settings', async () => {
+  it('removes generic Read Page UI controls and prevents double-voice playback or manual-nav overviews', async () => {
     const user = userEvent.setup();
-    const overviewSpy = vi.spyOn(api, 'getPageOverview').mockResolvedValue({
-      overview_text: 'You are on Accessibility Settings.',
-      source: 'deterministic',
-    });
+    const ttsSpy = vi.spyOn(api, 'textToSpeech').mockResolvedValue(new Blob(['audio'], { type: 'audio/mpeg' }));
 
+    // 1. Async cancellation: only the latest speak() should survive when called rapidly
+    let resolveFirst;
+    ttsSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = () => resolve(new Blob(['old'], { type: 'audio/mpeg' }));
+        })
+    );
+    const firstPromise = globalSpeechManager.speak('First delayed message', 'en');
+    const secondPromise = globalSpeechManager.speak('Second interrupting message', 'en');
+    resolveFirst();
+    await Promise.allSettled([firstPromise, secondPromise]);
+    expect(globalSpeechManager.getSnapshot().activeText).toBe('Second interrupting message');
+    globalSpeechManager.stop();
+
+    // 2. Generic Read Page / Overview buttons are removed; manual sidebar click does NOT trigger TTS
+    ttsSpy.mockClear();
     renderWithRouter('/settings');
 
-    expect(screen.getByRole('button', { name: /Read the entire page aloud/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Hear page overview/i })).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: /Toggle Automatic Page Overview/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Read the entire page aloud/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Hear page overview/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /Toggle Automatic Page Overview/i })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Hear page overview/i }));
+    // Manual sidebar click to Dashboard must NOT trigger spoken overview
+    await user.click(screen.getByRole('link', { name: /^Dashboard$/i }));
+    await new Promise((r) => setTimeout(r, 120));
+    expect(ttsSpy).not.toHaveBeenCalled();
+
+    ttsSpy.mockRestore();
+  });
+
+  it('speaks a single concise overview only after voice-based navigation', async () => {
+    const user = userEvent.setup();
+    const intentSpy = vi.spyOn(api, 'recognizeIntent').mockResolvedValue({
+      intent_id: 'navigate',
+      target_feature: 'navigation',
+      action: 'navigate',
+      parameters: { route: '/reader', label: 'Smart Document Reader' },
+      requires_confirmation: false,
+      ambiguous: false,
+      skill_id: 'basic_navigation',
+      source: 'deterministic',
+    });
+    const speakSpy = vi.spyOn(globalSpeechManager, 'speak').mockResolvedValue(undefined);
+
+    function VoiceNavTrigger() {
+      const { processTranscript } = useAudioNavigation();
+      return (
+        <button type="button" onClick={() => processTranscript('Open Document Reader')}>
+          Simulate Voice Nav
+        </button>
+      );
+    }
+
+    render(
+      <AuthProvider initialUser={TEST_USER}>
+        <AccessibilityProvider>
+          <MemoryRouter initialEntries={['/dashboard']}>
+            <AudioNavigationProvider>
+              <VoiceNavTrigger />
+              <AppRoutes />
+            </AudioNavigationProvider>
+          </MemoryRouter>
+        </AccessibilityProvider>
+      </AuthProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Simulate Voice Nav/i }));
     await waitFor(() => {
-      expect(overviewSpy).toHaveBeenCalled();
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(speakSpy.mock.calls[0][0]).toMatch(/Smart Document Reader/i);
+
+    intentSpy.mockRestore();
+    speakSpy.mockRestore();
+  });
+
+  it('renders Sign In and Sign Up pages matching the VisionMate auth layout and validation', async () => {
+    const user = userEvent.setup();
+    renderWithRouter('/login', null);
+
+    expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to continue to VisionMate\./i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Password$/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Sign In$/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: /Sign Up/i }));
+    expect(screen.getByRole('heading', { name: /Create an Account/i })).toBeInTheDocument();
+    expect(screen.getByText(/Get started with VisionMate\./i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/^New Password$/i), '1234');
+    expect(screen.getByText(/Password must be at least 8 characters\./i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/^Confirm Password$/i), '12345');
+    expect(screen.getByText(/Passwords do not match\./i)).toBeInTheDocument();
+  });
+
+  it('redirects unauthenticated visitors from / to /login', () => {
+    renderWithRouter('/', null);
+    expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Get Started/i })).not.toBeInTheDocument();
+  });
+
+  it('navigates to Sign In page after successful Sign Up', async () => {
+    const user = userEvent.setup();
+    const signupSpy = vi.spyOn(api, 'signup').mockResolvedValue({
+      token: 'tok',
+      user_id: 'u-1',
+      email: 'newuser@example.com',
+      name: 'newuser',
     });
 
-    overviewSpy.mockRestore();
+    renderWithRouter('/signup', null);
+    await user.type(screen.getByLabelText(/Email/i), 'newuser@example.com');
+    await user.type(screen.getByLabelText(/^New Password$/i), 'password123');
+    await user.type(screen.getByLabelText(/^Confirm Password$/i), 'password123');
+    await user.click(screen.getByRole('button', { name: /^Sign Up$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Account created successfully\. Please sign in\./i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email/i)).toHaveValue('newuser@example.com');
+    signupSpy.mockRestore();
+  });
+
+  it('displays 3s auto-listening duration in Settings and matches AUTO_LISTEN_UTTERANCE_MS', () => {
+    expect(AUTO_LISTEN_UTTERANCE_MS).toBe(3000);
+    renderWithRouter('/settings');
+    expect(screen.getByText(/Auto-stop after 3s per utterance/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Auto-stop after 6s per utterance/i)).not.toBeInTheDocument();
   });
 });

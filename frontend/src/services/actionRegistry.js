@@ -1,3 +1,5 @@
+export const AUTO_LISTEN_UTTERANCE_MS = 3000;
+
 export const ROUTE_TITLES = {
   '/': 'Home',
   '/dashboard': 'Dashboard',
@@ -33,30 +35,16 @@ export const ACTION_SPEC = {
   trigger_sos: { skillId: 'basic_navigation', requiresConfirmation: true, route: '/tools' },
   delete_history: { skillId: 'history_navigation', requiresConfirmation: true, route: '/history' },
   ask_question: { skillId: 'voice_questions', requiresConfirmation: false },
-  read_page: { skillId: 'page_content_reading', requiresConfirmation: false },
-  page_overview: { skillId: 'page_overview_requests', requiresConfirmation: false },
-  where_am_i: { skillId: 'feature_navigation', requiresConfirmation: false },
-  list_actions: { skillId: 'action_discovery', requiresConfirmation: false },
-  list_buttons: { skillId: 'action_discovery', requiresConfirmation: false },
-  read_headings: { skillId: 'page_structure_understanding', requiresConfirmation: false },
-  read_results: { skillId: 'page_content_reading', requiresConfirmation: false },
-  next_section: { skillId: 'section_navigation', requiresConfirmation: false },
-  prev_section: { skillId: 'section_navigation', requiresConfirmation: false },
-  skip_section: { skillId: 'section_navigation', requiresConfirmation: false },
-  repeat_section: { skillId: 'section_navigation', requiresConfirmation: false },
-  read_from_beginning: { skillId: 'section_navigation', requiresConfirmation: false },
-  read_error: { skillId: 'page_content_reading', requiresConfirmation: false },
+  read_results: { skillId: 'speech_controls', requiresConfirmation: false },
+  read_error: { skillId: 'speech_controls', requiresConfirmation: false },
 };
 
 export const HELP_COMMAND_LIST = [
-  { command: 'Open Dashboard / AI Vision / Document Reader / Settings / History / Tools', description: 'Navigate to any page' },
+  { command: 'Open Dashboard / AI Vision / Document Reader / Settings / History / Tools / Go back', description: 'Navigate to any page with a spoken overview' },
   { command: 'Scroll down / Scroll up / Scroll to top', description: 'Scroll the main content area' },
   { command: 'Open camera / Capture photo / Analyze image', description: 'Control camera and image analysis' },
   { command: 'Formatted view / Original OCR text / Summarize / Translate to Telugu or Hindi', description: 'Control Smart Document Reader' },
-  { command: 'Read aloud / Pause / Resume / Stop speaking / Speak faster or slower', description: 'Control voice playback' },
+  { command: 'Read aloud / Read results / Pause / Resume / Stop speaking / Speak faster or slower', description: 'Control feature-specific voice playback' },
   { command: 'Repeat / Help / Cancel', description: 'Audio navigation helpers' },
-  { command: 'Read the page / Give me an overview / Where am I?', description: 'Hear full page content or a concise overview' },
-  { command: 'Read headings / Read results / Read error / List buttons', description: 'Inspect headings, outputs, errors, and controls' },
-  { command: 'Next section / Previous section / Repeat section / Read from beginning', description: 'Navigate page sections by voice' },
   { command: 'Emergency SOS (requires confirmation)', description: 'Prepare SOS alert with confirmation' },
 ];
