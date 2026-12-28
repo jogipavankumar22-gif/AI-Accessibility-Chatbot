@@ -1,5 +1,6 @@
 import uuid
 from typing import Any, Dict, List, Optional
+from fastapi import HTTPException
 from app.database.mongodb import db_manager
 from app.models.schemas import utc_now_iso
 from app.services.vision_service import vision_service
@@ -14,12 +15,14 @@ class ConversationService:
         image_id: str,
         filename: str,
         description: str,
+        session_id: str = "",
     ) -> str:
         conversation_id = str(uuid.uuid4())
         now = utc_now_iso()
         doc = {
             "conversation_id": conversation_id,
             "user_id": user_id,
+            "session_id": session_id,
             "title": f"Image: {filename}",
             "image_id": image_id,
             "messages": [
@@ -44,16 +47,23 @@ class ConversationService:
         document_id: Optional[str] = None,
         language: str = "en",
         simple_mode: bool = False,
+        session_id: str = "",
     ) -> Dict[str, Any]:
         conv: Optional[Dict[str, Any]] = None
         if conversation_id:
             conv = await db_manager.get_one("conversations", "conversation_id", conversation_id)
+            if conv is not None and conv.get("user_id") != user_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have permission to access this conversation.",
+                )
 
         if conv is None:
             conversation_id = conversation_id or str(uuid.uuid4())
             conv = {
                 "conversation_id": conversation_id,
                 "user_id": user_id,
+                "session_id": session_id,
                 "title": message[:60],
                 "image_id": image_id,
                 "document_id": document_id,
@@ -71,6 +81,11 @@ class ConversationService:
         if effective_image_id:
             img_record = await db_manager.get_one("analyzed_images", "image_id", effective_image_id)
             if img_record:
+                if img_record.get("user_id") != user_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You do not have permission to access this image.",
+                    )
                 image_data_url = img_record.get("image_data_url") or img_record.get("image_reference")
                 context_text += f"Analyzed image ({img_record.get('filename', 'image')}):\n{img_record.get('ai_description', '')}\n"
                 detected = img_record.get("detected_objects") or []
@@ -82,6 +97,11 @@ class ConversationService:
         if effective_doc_id:
             doc_record = await db_manager.get_one("documents", "document_id", effective_doc_id)
             if doc_record:
+                if doc_record.get("user_id") != user_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You do not have permission to access this document.",
+                    )
                 doc_name = doc_record.get("filename", "document")
                 doc_summary = doc_record.get("summary", "")
                 context_text += f"\nUploaded document ({doc_name}):\n"

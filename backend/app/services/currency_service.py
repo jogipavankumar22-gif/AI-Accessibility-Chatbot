@@ -48,6 +48,7 @@ class CurrencyReaderService:
                     temperature=0.1,
                     max_output_tokens=500,
                     service_label="Currency recognition",
+                    feature="currency_reader",
                     model=model,
                 )
                 AI_REQUESTS_TOTAL.labels(service="currency", model=model, status="success").inc()

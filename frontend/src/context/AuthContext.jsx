@@ -1,28 +1,82 @@
-import React, { createContext, useContext, useState } from 'react';
-import { api } from '../services/api';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  api,
+  cancelPendingUserRequests,
+  setAuthToken,
+  setUnauthorizedHandler,
+} from '../services/api';
+import { globalSpeechManager } from '../services/globalSpeechManager';
 
 const AUTH_STORAGE_KEY = 'visionmate_auth_v1';
 
 const AuthContext = createContext(null);
 
+function loadStoredSession() {
+  try {
+    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    if (parsed?.token) {
+      setAuthToken(parsed.token);
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children, initialUser = undefined }) {
   const [user, setUser] = useState(() => {
-    if (initialUser !== undefined) return initialUser;
-    try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
+    if (initialUser !== undefined) {
+      setAuthToken(initialUser?.token || '');
+      return initialUser;
     }
+    return loadStoredSession();
   });
 
-  const saveSession = (data) => {
+  const cleanupHandlersRef = useRef(new Set());
+
+  const registerCleanupHandler = useCallback((fn) => {
+    if (typeof fn !== 'function') return () => {};
+    cleanupHandlersRef.current.add(fn);
+    return () => cleanupHandlersRef.current.delete(fn);
+  }, []);
+
+  const clearLocalSession = useCallback(() => {
+    cancelPendingUserRequests();
+    try {
+      globalSpeechManager.stop();
+    } catch {
+      // ignore speech stop errors
+    }
+    for (const fn of cleanupHandlersRef.current) {
+      try {
+        fn();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    setAuthToken('');
+    setUser(null);
+    try {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const saveSession = useCallback((data) => {
+    cancelPendingUserRequests();
     const session = {
       token: data.token,
       userId: data.user_id,
       email: data.email,
       name: data.name,
+      sessionId: data.session_id || '',
+      activitySessionId: data.activity_session_id || '',
+      expiresAt: data.expires_at || '',
     };
+    setAuthToken(session.token);
     setUser(session);
     try {
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
@@ -30,7 +84,7 @@ export function AuthProvider({ children, initialUser = undefined }) {
       // ignore storage quota errors
     }
     return session;
-  };
+  }, []);
 
   const login = async (email, password) => {
     const data = await api.login({ email, password });
@@ -41,17 +95,52 @@ export function AuthProvider({ children, initialUser = undefined }) {
     return api.signup({ email, password });
   };
 
-  const logout = () => {
-    setUser(null);
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
-  };
+  const logout = useCallback(() => {
+    // Capture token/session before clearing so backend revocation can fire
+    api.logout().catch(() => {});
+    clearLocalSession();
+  }, [clearLocalSession]);
+
+  // Register global 401 handler so expired/revoked sessions log out cleanly
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearLocalSession();
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [clearLocalSession]);
+
+  // Validate persisted session with backend on initial mount
+  useEffect(() => {
+    if (initialUser !== undefined || !user?.token) return;
+    let active = true;
+    api
+      .getMe()
+      .then((me) => {
+        if (!active || !me?.user_id) return;
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                userId: me.user_id,
+                email: me.email,
+                name: me.name,
+                sessionId: me.session_id || prev.sessionId,
+                activitySessionId: me.activity_session_id || prev.activitySessionId,
+                expiresAt: me.expires_at || prev.expiresAt,
+              }
+            : prev
+        );
+      })
+      .catch(() => {
+        // 401 already triggers clearLocalSession via unauthorizedHandler; ignore offline network errors
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <AuthContext.Provider value={{ user, login, signup, logout }}>
+    <AuthContext.Provider value={{ user, login, signup, logout, registerCleanupHandler }}>
       {children}
     </AuthContext.Provider>
   );

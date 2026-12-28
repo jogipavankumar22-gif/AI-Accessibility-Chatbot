@@ -1,6 +1,8 @@
+import time
 from typing import Any, Dict, Optional
 from app.database.mongodb import db_manager
 from app.models.schemas import utc_now_iso
+from app.utils.metrics import BKT_DURATION_SECONDS, BKT_GUIDANCE_TOTAL
 
 # Standard Bayesian Knowledge Tracing (BKT) parameters
 BKT_PARAMS = {
@@ -137,9 +139,11 @@ class BKTService:
         correct: bool,
         event_type: str = "task_execution",
     ) -> Dict[str, Any]:
+        t0 = time.perf_counter()
         profile_resp = await self.get_profile(user_id)
 
         if event_type in EXCLUDED_EVENT_TYPES or skill_id not in SKILL_LABELS:
+            BKT_DURATION_SECONDS.labels(operation="observe_excluded").observe(time.perf_counter() - t0)
             return profile_resp
 
         stored = await db_manager.get_one("bkt_profiles", "user_id", user_id)
@@ -152,11 +156,12 @@ class BKTService:
         skill["mastery"] = new_mastery
         skill["opportunities"] = int(skill.get("opportunities", 0)) + 1
         skill["last_updated"] = now
-        skill["assistance_level"] = get_assistance_level(
-            new_mastery, profile_resp["guidance_preference"]
-        )
+        level = get_assistance_level(new_mastery, profile_resp["guidance_preference"])
+        skill["assistance_level"] = level
         stored["updated_at"] = now
         await db_manager.upsert("bkt_profiles", "user_id", stored)
+        BKT_GUIDANCE_TOTAL.labels(level=level).inc()
+        BKT_DURATION_SECONDS.labels(operation="observe").observe(time.perf_counter() - t0)
         return self._format_response(stored, profile_resp["guidance_preference"])
 
     async def reset_profile(self, user_id: str = "default-user") -> Dict[str, Any]:

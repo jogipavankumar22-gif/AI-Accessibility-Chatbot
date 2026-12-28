@@ -51,8 +51,30 @@ export function VisionPage() {
         filename: img.filename || 'Reopened image',
       });
       setReopenPayload(null);
+    } else if (reopenPayload?.type === 'conversation') {
+      const conv = reopenPayload.conversation;
+      const img = reopenPayload.data;
+      setPreviewUrl(img?.image_reference || '');
+      setAnalysis({
+        image_id: conv?.image_id || img?.image_id || null,
+        conversation_id: conv?.conversation_id,
+        description: img?.ai_description || conv?.title || 'Continued conversation',
+        detected_objects: img?.detected_objects || [],
+        uncertainty_notice:
+          'AI-generated visual descriptions may be imprecise. Verify safety-critical details independently.',
+      });
+      setChatHistory(conv?.messages || []);
+      if (conv?.image_id) {
+        setActiveMedia({
+          type: 'image',
+          imageId: conv.image_id,
+          documentId: null,
+          filename: img?.filename || conv.title || 'Conversation image',
+        });
+      }
+      setReopenPayload(null);
     }
-  }, [reopenPayload, setReopenPayload]);
+  }, [reopenPayload, setReopenPayload, setActiveMedia]);
 
   const stopCamera = () => {
     if (guidanceIntervalRef.current) {

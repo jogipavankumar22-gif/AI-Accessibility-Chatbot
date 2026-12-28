@@ -429,6 +429,7 @@ class IntentService:
                 temperature=0.1,
                 max_output_tokens=300,
                 service_label="Intent recognition",
+                feature="audio_navigator",
                 timeout_seconds=15.0,
             )
             parsed = extract_json_block(raw)

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Query
+import time
+from fastapi import APIRouter, Depends
 from app.config.prompts import build_system_prompt, format_plain_response
 from app.config.settings import get_settings
 from app.models.schemas import (
@@ -16,35 +17,49 @@ from app.services.bkt_service import bkt_service
 from app.services.camera_guidance_service import analyze_camera_frame
 from app.services.gemini_client import generate_gemini_text
 from app.services.intent_service import intent_service
-from app.utils.metrics import BKT_UPDATES_TOTAL, VOICE_NAVIGATION_TOTAL
+from app.utils.auth import AuthenticatedUser, get_current_user
+from app.utils.metrics import (
+    BKT_UPDATES_TOTAL,
+    VOICE_NAV_DURATION_SECONDS,
+    VOICE_NAVIGATION_TOTAL,
+)
 
 router = APIRouter(tags=["Audio Navigation & BKT"])
 
 
 @router.post("/navigation/intent", response_model=VoiceIntentResponse)
-async def recognize_intent(payload: VoiceIntentRequest):
+async def recognize_intent(
+    payload: VoiceIntentRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    t0 = time.perf_counter()
     result = await intent_service.recognize(
         transcript=payload.transcript,
         current_route=payload.current_route,
         language=payload.language,
     )
+    action = str(result.get("action", "unknown"))
+    VOICE_NAV_DURATION_SECONDS.labels(action=action).observe(time.perf_counter() - t0)
     VOICE_NAVIGATION_TOTAL.labels(
-        action=str(result.get("action", "unknown")),
+        action=action,
         source=str(result.get("source", "deterministic")),
     ).inc()
     return VoiceIntentResponse(**result)
 
 
 @router.get("/bkt/profile", response_model=BKTProfileResponse)
-async def get_bkt_profile(user_id: str = Query(default="default-user")):
-    result = await bkt_service.get_profile(user_id)
+async def get_bkt_profile(current_user: AuthenticatedUser = Depends(get_current_user)):
+    result = await bkt_service.get_profile(current_user.user_id)
     return BKTProfileResponse(**result)
 
 
 @router.post("/bkt/observe", response_model=BKTProfileResponse)
-async def observe_bkt_skill(payload: BKTObservationRequest):
+async def observe_bkt_skill(
+    payload: BKTObservationRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     result = await bkt_service.observe(
-        user_id=payload.user_id,
+        user_id=current_user.user_id,
         skill_id=payload.skill_id,
         correct=payload.correct,
         event_type=payload.event_type,
@@ -57,19 +72,28 @@ async def observe_bkt_skill(payload: BKTObservationRequest):
 
 
 @router.post("/bkt/reset", response_model=BKTProfileResponse)
-async def reset_bkt_profile(payload: BKTResetRequest):
-    result = await bkt_service.reset_profile(payload.user_id)
+async def reset_bkt_profile(
+    payload: BKTResetRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    result = await bkt_service.reset_profile(current_user.user_id)
     return BKTProfileResponse(**result)
 
 
 @router.post("/camera/guidance", response_model=CameraGuidanceResponse)
-async def camera_guidance(payload: CameraGuidanceRequest):
+async def camera_guidance(
+    payload: CameraGuidanceRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     result = analyze_camera_frame(payload.image_data_url, language=payload.language)
     return CameraGuidanceResponse(**result)
 
 
 @router.post("/navigation/page-overview", response_model=PageOverviewResponse)
-async def generate_page_overview(payload: PageOverviewRequest):
+async def generate_page_overview(
+    payload: PageOverviewRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
     sections_str = ", ".join(payload.sections[:8]) if payload.sections else "Main content"
     actions_str = ", ".join(payload.available_actions[:8]) if payload.available_actions else "Read the page"
     deterministic = (

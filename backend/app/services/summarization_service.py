@@ -53,6 +53,7 @@ class SummarizationService:
                     temperature=0.2,
                     max_output_tokens=1400,
                     service_label="Summarization",
+                    feature="summarizer",
                     model=model,
                 )
                 AI_REQUESTS_TOTAL.labels(service="summarization", model=model, status="success").inc()

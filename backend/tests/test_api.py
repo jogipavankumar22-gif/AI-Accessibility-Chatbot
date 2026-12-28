@@ -7,6 +7,22 @@ from app.main import app
 from app.config.settings import get_settings
 
 client = TestClient(app)
+_CACHED_AUTH_HEADERS = None
+
+
+def _login_user(email: str, password: str = "StrongPass123!") -> tuple[dict, dict]:
+    client.post("/auth/signup", json={"email": email, "password": password})
+    res = client.post("/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200
+    data = res.json()
+    return {"Authorization": f"Bearer {data['token']}"}, data
+
+
+def _get_auth_headers() -> dict:
+    global _CACHED_AUTH_HEADERS
+    if _CACHED_AUTH_HEADERS is None:
+        _CACHED_AUTH_HEADERS, _ = _login_user("suite-default@example.com")
+    return _CACHED_AUTH_HEADERS
 
 
 def _make_test_png() -> bytes:
@@ -62,6 +78,7 @@ def test_upload_valid_image():
     res = client.post(
         "/upload",
         files={"file": ("sample.png", png_bytes, "image/png")},
+        headers=_get_auth_headers(),
     )
     assert res.status_code == 200
     data = res.json()
@@ -74,6 +91,7 @@ def test_upload_invalid_file_type():
     res = client.post(
         "/upload",
         files={"file": ("malware.exe", b"MZ...", "application/x-msdownload")},
+        headers=_get_auth_headers(),
     )
     assert res.status_code == 400
     assert "Unsupported" in res.json()["detail"]
@@ -99,7 +117,8 @@ def test_analyze_image_and_contextual_chat():
         res = client.post(
             "/analyze-image",
             files={"file": ("desk.png", png_bytes, "image/png")},
-            data={"language": "en", "user_id": "test-user"},
+            data={"language": "en"},
+            headers=_get_auth_headers(),
         )
         assert res.status_code == 200
         analysis = res.json()
@@ -113,8 +132,8 @@ def test_analyze_image_and_contextual_chat():
                 "message": "Where is the water bottle?",
                 "conversation_id": analysis["conversation_id"],
                 "image_id": analysis["image_id"],
-                "user_id": "test-user",
             },
+            headers=_get_auth_headers(),
         )
         assert chat_res.status_code == 200
         assert "right side" in chat_res.json()["reply"].lower()
@@ -141,14 +160,15 @@ def test_ocr_and_document_search():
         res = client.post(
             "/ocr",
             files={"file": ("label.png", png_bytes, "image/png")},
-            data={"language": "en", "explain": "true", "user_id": "test-user"},
+            data={"language": "en", "explain": "true"},
+            headers=_get_auth_headers(),
         )
         assert res.status_code == 200
         data = res.json()
         assert "Paracetamol" in data["extracted_text"]
         assert "Rs. 30" in data["important_information"]["prices"]
 
-        search_res = client.get("/documents/search?q=Paracetamol")
+        search_res = client.get("/documents/search?q=Paracetamol", headers=_get_auth_headers())
         assert search_res.status_code == 200
         assert len(search_res.json()["results"]) >= 1
 
@@ -172,6 +192,7 @@ def test_translate_and_summarize():
         tr_res = client.post(
             "/translate",
             json={"text": "Hello", "target_language": "te"},
+            headers=_get_auth_headers(),
         )
         assert tr_res.status_code == 200
         assert tr_res.json()["translated_text"] == "నమస్కారం"
@@ -179,6 +200,7 @@ def test_translate_and_summarize():
         sum_res = client.post(
             "/summarize",
             json={"text": "Long document content here.", "language": "en"},
+            headers=_get_auth_headers(),
         )
         assert sum_res.status_code == 200
         assert sum_res.json()["summary"] == "Short summary."
@@ -207,6 +229,7 @@ def test_currency_and_handwriting_readers():
         curr_res = client.post(
             "/currency-reader",
             files={"file": ("note.png", png_bytes, "image/png")},
+            headers=_get_auth_headers(),
         )
         assert curr_res.status_code == 200
         assert curr_res.json()["denomination"] == "500 Rupees"
@@ -214,37 +237,39 @@ def test_currency_and_handwriting_readers():
         hw_res = client.post(
             "/handwriting-reader",
             files={"file": ("note.png", png_bytes, "image/png")},
+            headers=_get_auth_headers(),
         )
         assert hw_res.status_code == 200
         assert "Buy milk" in hw_res.json()["extracted_text"]
 
 
 def test_preferences_roundtrip():
-    res = client.get("/preferences?user_id=test-user")
+    res = client.get("/preferences", headers=_get_auth_headers())
     assert res.status_code == 200
     prefs = res.json()["accessibility_preferences"]
     prefs["high_contrast"] = True
     prefs["text_size"] = "large"
     put_res = client.put(
         "/preferences",
-        json={"user_id": "test-user", "preferences": prefs},
+        json={"preferences": prefs},
+        headers=_get_auth_headers(),
     )
     assert put_res.status_code == 200
     assert put_res.json()["accessibility_preferences"]["high_contrast"] is True
 
 
 def test_history_and_delete():
-    res = client.get("/history?user_id=test-user")
+    res = client.get("/history", headers=_get_auth_headers())
     assert res.status_code == 200
     data = res.json()
     assert len(data["conversations"]) >= 1
     conv_id = data["conversations"][0]["conversation_id"]
 
-    del_ok = client.delete(f"/history/{conv_id}")
+    del_ok = client.delete(f"/history/{conv_id}", headers=_get_auth_headers())
     assert del_ok.status_code == 200
     assert del_ok.json()["deleted"] is True
 
-    del_res = client.delete("/history/nonexistent-id")
+    del_res = client.delete("/history/nonexistent-id", headers=_get_auth_headers())
     assert del_res.status_code == 404
 
 
@@ -283,7 +308,8 @@ def test_centralized_prompt_general_multilingual_and_document_followup():
         # 1. General question
         gen_res = client.post(
             "/chat",
-            json={"message": "Why is the sky blue?", "language": "en", "user_id": "test-user"},
+            json={"message": "Why is the sky blue?", "language": "en"},
+            headers=_get_auth_headers(),
         )
         assert gen_res.status_code == 200
         conv_id = gen_res.json()["conversation_id"]
@@ -301,8 +327,8 @@ def test_centralized_prompt_general_multilingual_and_document_followup():
                 "message": "Explain in detail",
                 "conversation_id": conv_id,
                 "language": "te",
-                "user_id": "test-user",
             },
+            headers=_get_auth_headers(),
         )
         assert te_res.status_code == 200
         second_call_kwargs = mock_client.aio.models.generate_content.call_args_list[1].kwargs
@@ -319,6 +345,7 @@ def test_centralized_prompt_general_multilingual_and_document_followup():
         hi_tr = client.post(
             "/translate",
             json={"text": "Hello, how are you?", "target_language": "hi"},
+            headers=_get_auth_headers(),
         )
         assert hi_tr.status_code == 200
         assert hi_tr.json()["translated_text"] == "नमस्ते, आप कैसे हैं?"
@@ -329,7 +356,8 @@ def test_centralized_prompt_general_multilingual_and_document_followup():
         ocr_res = client.post(
             "/ocr",
             files={"file": ("bill.png", png_bytes, "image/png")},
-            data={"language": "en", "explain": "true", "user_id": "test-user"},
+            data={"language": "en", "explain": "true"},
+            headers=_get_auth_headers(),
         )
         assert ocr_res.status_code == 200
         doc_id = ocr_res.json()["document_id"]
@@ -340,8 +368,8 @@ def test_centralized_prompt_general_multilingual_and_document_followup():
                 "message": "How much do I need to pay?",
                 "document_id": doc_id,
                 "language": "en",
-                "user_id": "test-user",
             },
+            headers=_get_auth_headers(),
         )
         assert doc_chat.status_code == 200
         assert "850" in doc_chat.json()["reply"]
@@ -376,7 +404,8 @@ def test_plain_text_formatting_strips_markdown_stars_and_headings():
     ):
         res = client.post(
             "/chat",
-            json={"message": "Tell me about Vijayawada", "language": "en", "user_id": "test-user"},
+            json={"message": "Tell me about Vijayawada", "language": "en"},
+            headers=_get_auth_headers(),
         )
         assert res.status_code == 200
         reply = res.json()["reply"]
@@ -444,7 +473,7 @@ def test_gemini_error_handling_and_whisper_stt_preserved():
         patch.object(settings, "gemini_api_key", "AIzaSecretKeyShouldNotLeak"),
         patch("app.services.gemini_client.get_gemini_client", return_value=mock_client),
     ):
-        res = client.post("/chat", json={"message": "Hello", "language": "en"})
+        res = client.post("/chat", json={"message": "Hello", "language": "en"}, headers=_get_auth_headers())
         assert res.status_code == 429
         assert "AIzaSecretKeyShouldNotLeak" not in res.text
         assert "quota" in res.json()["detail"].lower()
@@ -459,6 +488,7 @@ def test_gemini_error_handling_and_whisper_stt_preserved():
             "/speech-to-text",
             files={"file": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
             data={"language": "en"},
+            headers=_get_auth_headers(),
         )
         assert stt_res.status_code == 200
         assert stt_res.json()["text"] == "Describe this image"
@@ -480,6 +510,7 @@ def test_long_document_translation_chunks_without_truncation():
         res = client.post(
             "/translate",
             json={"text": long_text, "target_language": "te"},
+            headers=_get_auth_headers(),
         )
         assert res.status_code == 200
         assert "Chunk 1 translated." in res.json()["translated_text"]
@@ -508,7 +539,8 @@ def test_bkt_math_independent_skills_exclusions_and_reset():
     assert get_assistance_level(0.20, "concise") == "advanced"
 
     # API roundtrip: reset -> observe one skill -> verify others unchanged -> exclude errors
-    reset_res = client.post("/bkt/reset", json={"user_id": "bkt-user"})
+    bkt_headers, _ = _login_user("bkt-user@example.com")
+    reset_res = client.post("/bkt/reset", json={}, headers=bkt_headers)
     assert reset_res.status_code == 200
     skills = reset_res.json()["skills"]
     assert skills["basic_navigation"]["mastery"] == BKT_PARAMS["p_l0"]
@@ -516,7 +548,8 @@ def test_bkt_math_independent_skills_exclusions_and_reset():
 
     obs_res = client.post(
         "/bkt/observe",
-        json={"user_id": "bkt-user", "skill_id": "basic_navigation", "correct": True},
+        json={"skill_id": "basic_navigation", "correct": True},
+        headers=bkt_headers,
     )
     assert obs_res.status_code == 200
     assert obs_res.json()["skills"]["basic_navigation"]["mastery"] == 0.6
@@ -527,11 +560,11 @@ def test_bkt_math_independent_skills_exclusions_and_reset():
     err_res = client.post(
         "/bkt/observe",
         json={
-            "user_id": "bkt-user",
             "skill_id": "basic_navigation",
             "correct": False,
             "event_type": "microphone_error",
         },
+        headers=bkt_headers,
     )
     assert err_res.status_code == 200
     assert err_res.json()["skills"]["basic_navigation"]["mastery"] == 0.6
@@ -542,22 +575,22 @@ def test_intent_recognition_multilingual_validation_and_camera_guidance():
     import base64
 
     # Deterministic English, Telugu, Hindi, and confirmation-required SOS
-    r_en = client.post("/navigation/intent", json={"transcript": "Open Document Reader", "current_route": "/"})
+    r_en = client.post("/navigation/intent", json={"transcript": "Open Document Reader", "current_route": "/"}, headers=_get_auth_headers())
     assert r_en.status_code == 200
     assert r_en.json()["action"] == "navigate"
     assert r_en.json()["parameters"]["route"] == "/reader"
 
-    r_te = client.post("/navigation/intent", json={"transcript": "సెట్టింగ్స్ తెరువు", "current_route": "/"})
+    r_te = client.post("/navigation/intent", json={"transcript": "సెట్టింగ్స్ తెరువు", "current_route": "/"}, headers=_get_auth_headers())
     assert r_te.status_code == 200
     assert r_te.json()["action"] == "navigate"
     assert r_te.json()["parameters"]["route"] == "/settings"
 
-    r_hi = client.post("/navigation/intent", json={"transcript": "डैशबोर्ड खोलो", "current_route": "/"})
+    r_hi = client.post("/navigation/intent", json={"transcript": "डैशबोर्ड खोलो", "current_route": "/"}, headers=_get_auth_headers())
     assert r_hi.status_code == 200
     assert r_hi.json()["action"] == "navigate"
     assert r_hi.json()["parameters"]["route"] == "/dashboard"
 
-    r_sos = client.post("/navigation/intent", json={"transcript": "Send emergency SOS", "current_route": "/tools"})
+    r_sos = client.post("/navigation/intent", json={"transcript": "Send emergency SOS", "current_route": "/tools"}, headers=_get_auth_headers())
     assert r_sos.status_code == 200
     assert r_sos.json()["action"] == "trigger_sos"
     assert r_sos.json()["requires_confirmation"] is True
@@ -571,7 +604,7 @@ def test_intent_recognition_multilingual_validation_and_camera_guidance():
         patch.object(settings, "gemini_api_key", "AIzaTestKey123"),
         patch("app.services.gemini_client.get_gemini_client", return_value=mock_client),
     ):
-        r_bad = client.post("/navigation/intent", json={"transcript": "run arbitrary code", "current_route": "/"})
+        r_bad = client.post("/navigation/intent", json={"transcript": "run arbitrary code", "current_route": "/"}, headers=_get_auth_headers())
         assert r_bad.status_code == 200
         assert r_bad.json()["ambiguous"] is True
         assert r_bad.json()["action"] == "ask_question"
@@ -581,7 +614,7 @@ def test_intent_recognition_multilingual_validation_and_camera_guidance():
     buf = io.BytesIO()
     dark_img.save(buf, format="JPEG")
     dark_url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
-    cam_res = client.post("/camera/guidance", json={"image_data_url": dark_url, "language": "en"})
+    cam_res = client.post("/camera/guidance", json={"image_data_url": dark_url, "language": "en"}, headers=_get_auth_headers())
     assert cam_res.status_code == 200
     cam_data = cam_res.json()
     assert cam_data["lighting_status"] == "too_dark"
@@ -600,7 +633,7 @@ def test_voice_navigation_intents_and_bkt_skills():
         ("డ్యాష్‌బోర్డ్ తెరువు", "navigate"),
         ("डैशबोर्ड खोलो", "navigate"),
     ]:
-        res = client.post("/navigation/intent", json={"transcript": transcript, "current_route": "/reader"})
+        res = client.post("/navigation/intent", json={"transcript": transcript, "current_route": "/reader"}, headers=_get_auth_headers())
         assert res.status_code == 200
         assert res.json()["action"] == expected_action
 
@@ -622,7 +655,7 @@ def test_voice_navigation_intents_and_bkt_skills():
         "సెట్టింగ్స్ తెరువు",
         "सेटिंग्स खोलो",
     ]:
-        r = client.post("/navigation/intent", json={"transcript": settings_cmd, "current_route": "/dashboard"})
+        r = client.post("/navigation/intent", json={"transcript": settings_cmd, "current_route": "/dashboard"}, headers=_get_auth_headers())
         assert r.status_code == 200
         assert r.json()["action"] == "navigate"
         assert r.json()["parameters"]["route"] == "/settings"
@@ -641,16 +674,18 @@ def test_voice_navigation_intents_and_bkt_skills():
         "చరిత్ర చూపించు",
         "इतिहास खोलो",
     ]:
-        r = client.post("/navigation/intent", json={"transcript": history_cmd, "current_route": "/dashboard"})
+        r = client.post("/navigation/intent", json={"transcript": history_cmd, "current_route": "/dashboard"}, headers=_get_auth_headers())
         assert r.status_code == 200
         assert r.json()["action"] == "navigate"
         assert r.json()["parameters"]["route"] == "/history"
         assert r.json()["source"] == "deterministic"
 
     # BKT retains core 12 skills independently
+    nav_headers, _ = _login_user("nav-user@example.com")
     bkt_res = client.post(
         "/bkt/observe",
-        json={"user_id": "nav-user", "skill_id": "document_reading", "correct": True},
+        json={"skill_id": "document_reading", "correct": True},
+        headers=nav_headers,
     )
     assert bkt_res.status_code == 200
     assert bkt_res.json()["skills"]["document_reading"]["mastery"] == 0.6
@@ -663,11 +698,11 @@ def test_auth_signup_and_login():
     assert bad_pw.status_code == 400
     assert "8 characters" in bad_pw.json()["detail"]
 
-    # Valid signup
+    # Valid signup (does not issue an active session token; user signs in separately)
     su_res = client.post("/auth/signup", json={"email": "student@example.com", "password": "password123"})
     assert su_res.status_code == 200
     assert su_res.json()["email"] == "student@example.com"
-    assert su_res.json()["token"]
+    assert su_res.json()["token"] == ""
 
     # Duplicate signup rejected
     dup_res = client.post("/auth/signup", json={"email": "student@example.com", "password": "password123"})
@@ -677,7 +712,204 @@ def test_auth_signup_and_login():
     bad_login = client.post("/auth/login", json={"email": "student@example.com", "password": "wrongpassword"})
     assert bad_login.status_code == 401
 
-    # Valid login
+    # Valid login issues real session token
     ok_login = client.post("/auth/login", json={"email": "student@example.com", "password": "password123"})
     assert ok_login.status_code == 200
     assert ok_login.json()["user_id"] == su_res.json()["user_id"]
+    assert ok_login.json()["token"]
+    assert ok_login.json()["session_id"]
+
+
+def test_unauthenticated_access_rejected():
+    # Ensure cookies from any prior requests are not used
+    anon = TestClient(app)
+    for method, path in [
+        ("GET", "/history"),
+        ("DELETE", "/history"),
+        ("GET", "/preferences"),
+        ("GET", "/bkt/profile"),
+        ("GET", "/conversations"),
+        ("GET", "/auth/me"),
+    ]:
+        res = anon.request(method, path)
+        assert res.status_code == 401, f"{method} {path} should require auth"
+
+    chat_res = anon.post("/chat", json={"message": "Hello"})
+    assert chat_res.status_code == 401
+
+
+def test_user_a_and_user_b_full_isolation_and_persistence():
+    headers_a, login_a = _login_user("user-a-iso@example.com", "UserAPass123!")
+    headers_b, login_b = _login_user("user-b-iso@example.com", "UserBPass123!")
+    assert login_a["user_id"] != login_b["user_id"]
+
+    png_bytes = _make_test_png()
+    mock_client = _make_mock_gemini_client(
+        side_effect=[
+            _mock_gemini_response(
+                '{"description": "User A private desk photo.", "detected_objects": []}'
+            ),
+            _mock_gemini_response("User A private chat reply."),
+            _mock_gemini_response("User A private doc text."),
+            _mock_gemini_response('{"simple_explanation": "User A bill.", "important_information": {}}'),
+            _mock_gemini_response("User B private chat reply."),
+        ]
+    )
+    settings = get_settings()
+    with (
+        patch.object(settings, "gemini_api_key", "AIzaTestKey123"),
+        patch("app.services.gemini_client.get_gemini_client", return_value=mock_client),
+    ):
+        # User A generates image analysis, chat, and OCR
+        img_a = client.post(
+            "/analyze-image",
+            files={"file": ("a_desk.png", png_bytes, "image/png")},
+            data={"language": "en"},
+            headers=headers_a,
+        )
+        assert img_a.status_code == 200
+        img_a_data = img_a.json()
+
+        chat_a = client.post(
+            "/chat",
+            json={"message": "User A secret question", "conversation_id": img_a_data["conversation_id"]},
+            headers=headers_a,
+        )
+        assert chat_a.status_code == 200
+
+        ocr_a = client.post(
+            "/ocr",
+            files={"file": ("a_bill.png", png_bytes, "image/png")},
+            data={"language": "en", "explain": "true"},
+            headers=headers_a,
+        )
+        assert ocr_a.status_code == 200
+        doc_a_id = ocr_a.json()["document_id"]
+
+        # User A updates settings & BKT
+        prefs_a = client.get("/preferences", headers=headers_a).json()["accessibility_preferences"]
+        prefs_a["high_contrast"] = True
+        prefs_a["preferred_language"] = "te"
+        prefs_a["emergency_contact_name"] = "User A Contact"
+        assert client.put("/preferences", json={"preferences": prefs_a}, headers=headers_a).status_code == 200
+
+        bkt_a = client.post(
+            "/bkt/observe",
+            json={"skill_id": "translation", "correct": True},
+            headers=headers_a,
+        )
+        assert bkt_a.status_code == 200
+        assert bkt_a.json()["skills"]["translation"]["mastery"] == 0.6
+
+        # User A sees own history
+        hist_a = client.get("/history", headers=headers_a).json()
+        assert len(hist_a["conversations"]) == 1
+        assert len(hist_a["analyzed_images"]) == 1
+        assert len(hist_a["documents"]) == 1
+        assert len(hist_a["activities"]) >= 3
+
+        # User B logs in: must see empty history, default settings, default BKT
+        hist_b = client.get("/history", headers=headers_b).json()
+        assert hist_b["conversations"] == []
+        assert hist_b["analyzed_images"] == []
+        assert hist_b["documents"] == []
+        assert hist_b["activities"] == []
+
+        prefs_b = client.get("/preferences", headers=headers_b).json()["accessibility_preferences"]
+        assert prefs_b["high_contrast"] is False
+        assert prefs_b["preferred_language"] == "en"
+        assert prefs_b["emergency_contact_name"] == ""
+
+        bkt_b = client.get("/bkt/profile", headers=headers_b).json()
+        assert bkt_b["skills"]["translation"]["mastery"] == 0.2
+
+        # IDOR protection: User B cannot view, chat in, rename, or delete User A's records
+        assert client.get(f"/conversations/{img_a_data['conversation_id']}", headers=headers_b).status_code == 404
+        assert client.get(f"/images/{img_a_data['image_id']}", headers=headers_b).status_code == 404
+        assert client.get(f"/documents/{doc_a_id}", headers=headers_b).status_code == 404
+        assert (
+            client.patch(
+                f"/conversations/{img_a_data['conversation_id']}",
+                json={"title": "Hacked"},
+                headers=headers_b,
+            ).status_code
+            == 404
+        )
+        assert client.delete(f"/history/{img_a_data['conversation_id']}", headers=headers_b).status_code == 404
+        assert (
+            client.post(
+                "/chat",
+                json={"message": "Steal context", "conversation_id": img_a_data["conversation_id"]},
+                headers=headers_b,
+            ).status_code
+            == 403
+        )
+
+        # User B creates own chat; User A logs out & logs back in -> User A data persists
+        chat_b = client.post("/chat", json={"message": "User B own chat"}, headers=headers_b)
+        assert chat_b.status_code == 200
+
+        logout_a = client.post("/auth/logout", headers=headers_a)
+        assert logout_a.status_code == 200
+        # Revoked token must be rejected
+        assert client.get("/history", headers=headers_a).status_code == 401
+
+        # Re-login as User A
+        headers_a2, _ = _login_user("user-a-iso@example.com", "UserAPass123!")
+        hist_a2 = client.get("/history", headers=headers_a2).json()
+        assert len(hist_a2["conversations"]) == 1
+        assert hist_a2["conversations"][0]["conversation_id"] == img_a_data["conversation_id"]
+        assert client.get("/preferences", headers=headers_a2).json()["accessibility_preferences"]["preferred_language"] == "te"
+        assert client.get("/bkt/profile", headers=headers_a2).json()["skills"]["translation"]["mastery"] == 0.6
+
+        # User A clears personal history -> User B's history remains intact
+        assert client.delete("/history", headers=headers_a2).status_code == 200
+        assert client.get("/history", headers=headers_a2).json()["conversations"] == []
+        assert len(client.get("/history", headers=headers_b).json()["conversations"]) == 1
+
+
+def test_expired_session_and_legacy_quarantine():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app.database.mongodb import db_manager
+    from app.utils.auth import create_jwt_token
+
+    headers_u, login_u = _login_user("expiry-test@example.com", "ExpirePass123!")
+    expired_token = create_jwt_token(
+        {
+            "sub": login_u["user_id"],
+            "email": login_u["email"],
+            "name": login_u["name"],
+            "sid": login_u["session_id"],
+            "asid": login_u["activity_session_id"],
+            "iat": int((datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()),
+            "exp": int((datetime.now(timezone.utc) - timedelta(minutes=5)).timestamp()),
+        }
+    )
+    assert client.get("/history", headers={"Authorization": f"Bearer {expired_token}"}).status_code == 401
+
+    # Legacy unowned record with user_id="default-user" must be quarantined and never shown
+    asyncio.run(
+        db_manager.upsert(
+            "documents",
+            "document_id",
+            {
+                "document_id": "legacy-doc-1",
+                "user_id": "default-user",
+                "filename": "legacy.pdf",
+                "extracted_text": "Old shared record",
+                "timestamp": "2025-01-01T00:00:00Z",
+            },
+        )
+    )
+    counts = asyncio.run(db_manager.quarantine_legacy_records())
+    assert counts["documents"] >= 1
+    hist_u = client.get("/history", headers=headers_u).json()
+    assert all(d["document_id"] != "legacy-doc-1" for d in hist_u["documents"])
+
+    # Prometheus metrics remain functional with aggregate auth/session metrics and no PII
+    metrics_res = client.get("/metrics")
+    assert metrics_res.status_code == 200
+    assert "visionmate_auth_events_total" in metrics_res.text
+    assert "visionmate_sessions_total" in metrics_res.text
+    assert "expiry-test@example.com" not in metrics_res.text

@@ -1,11 +1,17 @@
 import io
+import time
 from typing import Dict
 from fastapi import HTTPException
 from groq import AsyncGroq
 from gtts import gTTS
 from app.config.prompts import clean_for_tts
 from app.config.settings import get_settings
-from app.utils.metrics import SPEECH_REQUESTS_TOTAL
+from app.utils.metrics import (
+    APP_ERRORS_TOTAL,
+    SPEECH_REQUESTS_TOTAL,
+    WHISPER_AUDIO_BYTES_TOTAL,
+    WHISPER_DURATION_SECONDS,
+)
 
 
 def get_whisper_groq_client() -> AsyncGroq:
@@ -61,13 +67,18 @@ class SpeechService:
         if language and len(language) == 2:
             kwargs["language"] = language
 
+        t0 = time.perf_counter()
+        WHISPER_AUDIO_BYTES_TOTAL.labels(model=model).inc(len(audio_bytes))
         try:
             transcription = await client.audio.transcriptions.create(**kwargs)
+            WHISPER_DURATION_SECONDS.labels(model=model).observe(time.perf_counter() - t0)
             SPEECH_REQUESTS_TOTAL.labels(type="stt", status="success").inc()
             text = getattr(transcription, "text", "") or ""
             return {"text": text.strip(), "model": model}
         except Exception as exc:
+            WHISPER_DURATION_SECONDS.labels(model=model).observe(time.perf_counter() - t0)
             SPEECH_REQUESTS_TOTAL.labels(type="stt", status="error").inc()
+            APP_ERRORS_TOTAL.labels(feature="voice_assistant", error_type="whisper_error").inc()
             raise HTTPException(
                 status_code=502,
                 detail=f"Speech-to-text transcription failed: {str(exc)}",
@@ -89,6 +100,7 @@ class SpeechService:
             return buf.getvalue()
         except Exception as exc:
             SPEECH_REQUESTS_TOTAL.labels(type="tts", status="error").inc()
+            APP_ERRORS_TOTAL.labels(feature="voice_assistant", error_type="tts_error").inc()
             raise HTTPException(
                 status_code=502,
                 detail=f"Text-to-speech generation failed: {str(exc)}",

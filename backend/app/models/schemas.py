@@ -196,6 +196,11 @@ class HistoryResponse(BaseModel):
     conversations: List[Dict[str, Any]] = Field(default_factory=list)
     analyzed_images: List[Dict[str, Any]] = Field(default_factory=list)
     documents: List[Dict[str, Any]] = Field(default_factory=list)
+    activities: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class ConversationRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
 
 
 class VoiceIntentRequest(BaseModel):
@@ -286,3 +291,15 @@ class AuthResponse(BaseModel):
     user_id: str
     email: str
     name: str
+    session_id: str = ""
+    activity_session_id: str = ""
+    expires_at: str = ""
+
+
+class SessionInfoResponse(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    session_id: str
+    activity_session_id: str
+    expires_at: str

@@ -2,91 +2,493 @@
   "annotations": { "list": [] },
   "editable": true,
   "fiscalYearStartMonth": 0,
-  "graphTooltip": 0,
+  "graphTooltip": 1,
   "id": null,
   "links": [],
   "panels": [
     {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "Section 1: System Overview",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "UP" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 5, "w": 3, "x": 0, "y": 1 },
+      "id": 101,
+      "title": "Backend Status",
+      "type": "stat",
+      "targets": [{ "expr": "max(up{job=~\"$job\"}) or vector(0)", "refId": "A" }]
+    },
+    {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
       "fieldConfig": { "defaults": { "unit": "short" } },
-      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "gridPos": { "h": 5, "w": 3, "x": 3, "y": 1 },
       "id": 1,
-      "title": "Total HTTP Requests",
+      "title": "Total API Requests",
       "type": "stat",
-      "targets": [{ "expr": "sum(visionmate_http_requests_total)", "refId": "A" }]
-    },
-    {
-      "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "fieldConfig": { "defaults": { "unit": "s" } },
-      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
-      "id": 2,
-      "title": "p95 API Latency",
-      "type": "stat",
-      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(visionmate_http_request_duration_seconds_bucket[5m])) by (le))", "refId": "A" }]
+      "targets": [{ "expr": "sum(increase(visionmate_http_requests_total{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__range])) or vector(0)", "refId": "A" }]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
       "fieldConfig": { "defaults": { "unit": "short" } },
-      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
-      "id": 3,
-      "title": "AI Service Invocations",
+      "gridPos": { "h": 5, "w": 3, "x": 6, "y": 1 },
+      "id": 102,
+      "title": "AI Questions Submitted",
       "type": "stat",
-      "targets": [{ "expr": "sum(visionmate_ai_requests_total)", "refId": "A" }]
+      "targets": [{ "expr": "sum(increase(visionmate_ai_questions_total{job=~\"$job\"}[$__range])) or vector(0)", "refId": "A" }]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short" } },
-      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
-      "id": 4,
-      "title": "Voice Nav & BKT Updates",
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } },
+      "gridPos": { "h": 5, "w": 4, "x": 9, "y": 1 },
+      "id": 103,
+      "title": "Average Response Time",
       "type": "stat",
-      "targets": [{ "expr": "sum(visionmate_voice_navigation_total) + sum(visionmate_bkt_updates_total)", "refId": "A" }]
+      "targets": [{ "expr": "(sum(rate(visionmate_http_request_duration_seconds_sum{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval])) / clamp_min(sum(rate(visionmate_http_request_duration_seconds_count{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval])), 1e-9)) or vector(0)", "refId": "A" }]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
-      "id": 5,
-      "title": "HTTP Requests by Endpoint & Status",
-      "type": "timeseries",
-      "targets": [{ "expr": "sum by (endpoint, status_code) (visionmate_http_requests_total)", "legendFormat": "{{endpoint}} ({{status_code}})", "refId": "A" }]
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 2 }, { "color": "red", "value": 5 }] }
+        }
+      },
+      "gridPos": { "h": 5, "w": 3, "x": 13, "y": 1 },
+      "id": 104,
+      "title": "Error Rate (%)",
+      "type": "gauge",
+      "targets": [{ "expr": "(100 * sum(increase(visionmate_http_requests_total{job=~\"$job\",status_code=~\"4..|5..\",endpoint!~\"/metrics|/health\"}[$__range])) / clamp_min(sum(increase(visionmate_http_requests_total{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__range])), 1)) or vector(0)", "refId": "A" }]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
-      "id": 6,
-      "title": "AI Requests by Service & Model",
-      "type": "timeseries",
-      "targets": [{ "expr": "sum by (service, model, status) (visionmate_ai_requests_total)", "legendFormat": "{{service}} - {{model}} ({{status}})", "refId": "A" }]
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 1 } },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 1 },
+      "id": 105,
+      "title": "Process CPU Usage",
+      "type": "stat",
+      "targets": [{ "expr": "avg(visionmate_process_cpu_percent{job=~\"$job\"}) or vector(0)", "refId": "A" }]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
-      "id": 7,
-      "title": "Speech (STT / TTS) & OCR Activity",
+      "fieldConfig": { "defaults": { "unit": "bytes", "decimals": 1 } },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 1 },
+      "id": 106,
+      "title": "Process Memory (RSS)",
+      "type": "stat",
+      "targets": [{ "expr": "avg(visionmate_process_memory_rss_bytes{job=~\"$job\"}) or vector(0)", "refId": "A" }]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 6 },
+      "id": 200,
+      "title": "Section 2: API Performance",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 7 },
+      "id": 201,
+      "title": "Requests per Second (RPS)",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum by (type, status) (visionmate_speech_requests_total)", "legendFormat": "speech:{{type}} ({{status}})", "refId": "A" },
-        { "expr": "sum by (engine, status) (visionmate_ocr_requests_total)", "legendFormat": "ocr:{{engine}} ({{status}})", "refId": "A" }
+        { "expr": "sum(rate(visionmate_http_requests_total{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval]))", "legendFormat": "User & API RPS", "refId": "A" },
+        { "expr": "sum(rate(visionmate_ai_questions_total{job=~\"$job\"}[$__rate_interval]))", "legendFormat": "AI Questions RPS", "refId": "B" }
       ]
     },
     {
       "datasource": { "type": "prometheus", "uid": "Prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 7 },
+      "id": 2,
+      "title": "Response Time Quantiles (P50 / P95 / P99)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(visionmate_http_request_duration_seconds_bucket{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval])))", "legendFormat": "P50 (Median)", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(visionmate_http_request_duration_seconds_bucket{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval])))", "legendFormat": "P95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(visionmate_http_request_duration_seconds_bucket{job=~\"$job\",endpoint!~\"/metrics|/health\"}[$__rate_interval])))", "legendFormat": "P99", "refId": "C" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 7 },
+      "id": 5,
+      "title": "HTTP Requests by Endpoint & Status",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (endpoint, status_code) (visionmate_http_requests_total{job=~\"$job\",endpoint!=\"/metrics\"})", "legendFormat": "{{endpoint}} ({{status_code}})", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 15 },
+      "id": 202,
+      "title": "Feature-Wise Requests",
+      "type": "barchart",
+      "targets": [
+        { "expr": "sum by (feature) (increase(visionmate_feature_requests_total{job=~\"$job\",feature=~\"$feature\"}[$__range]))", "legendFormat": "{{feature}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 15 },
+      "id": 203,
+      "title": "HTTP 4xx / 5xx & Application Errors",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (status_code) (increase(visionmate_http_requests_total{job=~\"$job\",status_code=~\"4..|5..\"}[$__rate_interval]))", "legendFormat": "HTTP {{status_code}}", "refId": "A" },
+        { "expr": "sum by (feature, error_type) (increase(visionmate_app_errors_total{job=~\"$job\",feature=~\"$feature\"}[$__rate_interval]))", "legendFormat": "{{feature}}: {{error_type}}", "refId": "B" }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "id": 300,
+      "title": "Section 3: System Resources (psutil)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 1 } },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 23 },
+      "id": 301,
+      "title": "CPU Utilization (Backend Process vs Host)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "visionmate_process_cpu_percent{job=~\"$job\"}", "legendFormat": "Backend Process CPU %", "refId": "A" },
+        { "expr": "visionmate_system_cpu_percent{job=~\"$job\"}", "legendFormat": "Host System CPU %", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 23 },
+      "id": 302,
+      "title": "Backend Memory Utilization (RSS vs VMS)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "visionmate_process_memory_rss_bytes{job=~\"$job\"}", "legendFormat": "Resident Memory (RSS)", "refId": "A" },
+        { "expr": "visionmate_process_memory_vms_bytes{job=~\"$job\"}", "legendFormat": "Virtual Memory (VMS)", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percent", "decimals": 1 } },
+      "gridPos": { "h": 7, "w": 4, "x": 16, "y": 23 },
+      "id": 303,
+      "title": "Peak Process CPU",
+      "type": "stat",
+      "targets": [{ "expr": "max_over_time(visionmate_process_cpu_percent{job=~\"$job\"}[$__range]) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes", "decimals": 1 } },
+      "gridPos": { "h": 7, "w": 4, "x": 20, "y": 23 },
+      "id": 304,
+      "title": "Peak Process Memory (RSS)",
+      "type": "stat",
+      "targets": [{ "expr": "max_over_time(visionmate_process_memory_rss_bytes{job=~\"$job\"}[$__range]) or vector(0)", "refId": "A" }]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 30 },
+      "id": 400,
+      "title": "Section 4: LLM API Usage & Cost",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 31 },
+      "id": 3,
+      "title": "Gemini API Calls",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_ai_requests_total{job=~\"$job\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 31 },
+      "id": 401,
+      "title": "Input Tokens",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_gemini_tokens_total{job=~\"$job\",token_type=\"input\",model=~\"$model\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 31 },
+      "id": 402,
+      "title": "Output Tokens",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_gemini_tokens_total{job=~\"$job\",token_type=\"output\",model=~\"$model\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 31 },
+      "id": 403,
+      "title": "Total Tokens",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_gemini_tokens_total{job=~\"$job\",token_type=\"total\",model=~\"$model\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 6 } },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 31 },
+      "id": 404,
+      "title": "Estimated API Cost (Free Tier = $0)",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_gemini_estimated_cost_usd_total{job=~\"$job\",model=~\"$model\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 31 },
+      "id": 405,
+      "title": "Rate-Limit (429) Errors",
+      "type": "stat",
+      "targets": [{ "expr": "sum(increase(visionmate_gemini_rate_limit_errors_total{job=~\"$job\"}[$__range])) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 36 },
+      "id": 6,
+      "title": "AI Requests by Service & Model",
+      "type": "timeseries",
+      "targets": [{ "expr": "sum by (service, model, status) (visionmate_ai_requests_total{job=~\"$job\",model=~\"$model\"})", "legendFormat": "{{service}} - {{model}} ({{status}})", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 36 },
+      "id": 406,
+      "title": "Token Usage by Feature",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (feature, token_type) (visionmate_gemini_tokens_total{job=~\"$job\",feature=~\"$feature\",token_type=~\"input|output|total\"})", "legendFormat": "{{feature}} ({{token_type}})", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 36 },
+      "id": 407,
+      "title": "Gemini vs Groq Whisper Latency (P95)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le, feature) (rate(visionmate_gemini_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))", "legendFormat": "Gemini: {{feature}}", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, model) (rate(visionmate_whisper_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))", "legendFormat": "Whisper: {{model}}", "refId": "B" }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 43 },
+      "id": 500,
+      "title": "Section 5: RAG and Document Intelligence",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "orange", "text": "Not Implemented" }, "1": { "color": "green", "text": "Active" } }, "type": "value" }
+          ]
+        }
+      },
+      "gridPos": { "h": 6, "w": 5, "x": 0, "y": 44 },
+      "id": 501,
+      "title": "RAG Availability Status",
+      "type": "stat",
+      "targets": [{ "expr": "max(visionmate_rag_available{job=~\"$job\"}) or vector(0)", "refId": "A" }]
+    },
+    {
+      "gridPos": { "h": 6, "w": 7, "x": 5, "y": 44 },
+      "id": 502,
+      "options": {
+        "content": "**RAG Performance – Not Applicable: RAG pipeline not implemented.**\n\nVisionMate passes OCR-extracted text directly to Gemini for document Q&A and summarization. `/documents/search` uses standalone deterministic similarity indexing without chunking or LLM-grounded RAG retrieval.",
+        "mode": "markdown"
+      },
+      "title": "RAG Evaluation Status",
+      "type": "text"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 44 },
+      "id": 503,
+      "title": "OCR & Document Processing Latency (P95)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le, engine) (rate(visionmate_ocr_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))", "legendFormat": "OCR ({{engine}})", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, feature) (rate(visionmate_feature_duration_seconds_bucket{job=~\"$job\",feature=~\"smart_document_reader|summarizer\"}[$__rate_interval])))", "legendFormat": "Feature: {{feature}}", "refId": "B" }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 50 },
+      "id": 600,
+      "title": "Section 6: BKT and Accessibility",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 51 },
+      "id": 4,
+      "title": "Voice Nav & BKT Updates",
+      "type": "stat",
+      "targets": [{ "expr": "(sum(visionmate_voice_navigation_total{job=~\"$job\"}) or vector(0)) + (sum(visionmate_bkt_updates_total{job=~\"$job\"}) or vector(0))", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "orange", "text": "In-Memory Fallback" }, "1": { "color": "green", "text": "MongoDB Connected" } }, "type": "value" }
+          ]
+        }
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 51 },
+      "id": 601,
+      "title": "MongoDB Availability",
+      "type": "stat",
+      "targets": [{ "expr": "max(visionmate_mongodb_up{job=~\"$job\"}) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 51 },
+      "id": 602,
+      "title": "BKT Processing Latency (P95)",
+      "type": "stat",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(visionmate_bkt_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval]))) or vector(0)", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 5, "w": 12, "x": 12, "y": 51 },
+      "id": 603,
+      "title": "Adaptive Guidance Distribution (BKT Levels)",
+      "type": "barchart",
+      "targets": [{ "expr": "sum by (level) (visionmate_bkt_guidance_total{job=~\"$job\"})", "legendFormat": "{{level}}", "refId": "A" }]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 56 },
+      "id": 7,
+      "title": "Speech (STT / TTS) & OCR Activity",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (type, status) (visionmate_speech_requests_total{job=~\"$job\"})", "legendFormat": "speech:{{type}} ({{status}})", "refId": "A" },
+        { "expr": "sum by (engine, status) (visionmate_ocr_requests_total{job=~\"$job\"})", "legendFormat": "ocr:{{engine}} ({{status}})", "refId": "B" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 56 },
       "id": 8,
       "title": "Voice Navigation & BKT Skill Updates",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum by (action, source) (visionmate_voice_navigation_total)", "legendFormat": "nav:{{action}} ({{source}})", "refId": "A" },
-        { "expr": "sum by (skill_id, outcome) (visionmate_bkt_updates_total)", "legendFormat": "bkt:{{skill_id}} ({{outcome}})", "refId": "A" }
+        { "expr": "sum by (action, source) (visionmate_voice_navigation_total{job=~\"$job\"})", "legendFormat": "nav:{{action}} ({{source}})", "refId": "A" },
+        { "expr": "sum by (skill_id, outcome) (visionmate_bkt_updates_total{job=~\"$job\"})", "legendFormat": "bkt:{{skill_id}} ({{outcome}})", "refId": "B" }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 63 },
+      "id": 700,
+      "title": "Section 7: Feature Performance",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 64 },
+      "id": 701,
+      "title": "Average Latency by Feature",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (feature) (rate(visionmate_feature_duration_seconds_sum{job=~\"$job\",feature=~\"$feature\"}[$__rate_interval])) / clamp_min(sum by (feature) (rate(visionmate_feature_duration_seconds_count{job=~\"$job\",feature=~\"$feature\"}[$__rate_interval])), 1e-9)", "legendFormat": "{{feature}}", "refId": "A" }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 64 },
+      "id": 702,
+      "title": "Feature Requests by Outcome (Success vs Error)",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum by (feature, status) (visionmate_feature_requests_total{job=~\"$job\",feature=~\"$feature\"})", "legendFormat": "{{feature}} ({{status}})", "refId": "A" }
       ]
     }
   ],
   "refresh": "5s",
   "schemaVersion": 39,
-  "tags": ["visionmate", "accessibility", "bkt", "gemini"],
-  "templating": { "list": [] },
+  "tags": ["visionmate", "accessibility", "bkt", "gemini", "prometheus"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "Prometheus" },
+        "includeAll": true,
+        "multi": true,
+        "name": "job",
+        "query": "label_values(up, job)",
+        "refresh": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "Prometheus" },
+        "includeAll": true,
+        "multi": true,
+        "name": "feature",
+        "query": "label_values(visionmate_feature_requests_total, feature)",
+        "refresh": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "Prometheus" },
+        "includeAll": true,
+        "multi": true,
+        "name": "model",
+        "query": "label_values(visionmate_ai_requests_total, model)",
+        "refresh": 1,
+        "type": "query"
+      }
+    ]
+  },
   "time": { "from": "now-15m", "to": "now" },
   "title": "VisionMate Observability Dashboard",
   "uid": "visionmate-observability",
-  "version": 1
+  "version": 2
 }

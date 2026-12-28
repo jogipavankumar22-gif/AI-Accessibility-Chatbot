@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAccessibility } from './AccessibilityContext';
+import { useAuth } from './AuthContext';
 import { useSpeech } from '../hooks/useSpeech';
 import { api, extractErrorMessage } from '../services/api';
 import { ACTION_SPEC, AUTO_LISTEN_UTTERANCE_MS, HELP_COMMAND_LIST, ROUTE_TITLES } from '../services/actionRegistry';
@@ -46,6 +47,8 @@ function buildDeterministicOverview(route, meta, guidanceLevel) {
 export function AudioNavigationProvider({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user, registerCleanupHandler } = useAuth();
+  const userId = user?.userId || '';
   const { preferences, updatePreferences, activeMedia } = useAccessibility();
   const speech = useSpeech();
 
@@ -87,6 +90,10 @@ export function AudioNavigationProvider({ children }) {
   }, [speech.status]);
 
   const refreshBktProfile = useCallback(async () => {
+    if (!userId) {
+      setBktProfile(null);
+      return null;
+    }
     try {
       const profile = await api.getBktProfile();
       setBktProfile(profile);
@@ -94,11 +101,41 @@ export function AudioNavigationProvider({ children }) {
     } catch {
       return null;
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     refreshBktProfile();
   }, [refreshBktProfile]);
+
+  useEffect(() => {
+    return registerCleanupHandler(() => {
+      if (continuousTimerRef.current) {
+        clearTimeout(continuousTimerRef.current);
+        continuousTimerRef.current = null;
+      }
+      if (autoResumeTimerRef.current) {
+        clearTimeout(autoResumeTimerRef.current);
+        autoResumeTimerRef.current = null;
+      }
+      cancelledRecordingRef.current = true;
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      speech.stop();
+      setBktProfile(null);
+      setLastAnnouncement('');
+      setLiveRegionText('');
+      setLastTranscript('');
+      setErrorMessage('');
+      setPendingConfirmation(null);
+      setLifecycleState(AUDIO_STATES.IDLE);
+    });
+  }, [registerCleanupHandler, speech]);
 
   const recordObservation = useCallback(
     async (skillId, correct, eventType = 'task_execution') => {

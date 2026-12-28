@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api } from '../services/api';
+import { useAuth } from './AuthContext';
 
-const STORAGE_KEY = 'visionmate_preferences_v1';
+const LEGACY_STORAGE_KEY = 'visionmate_preferences_v1';
+
+function getStorageKey(userId) {
+  return userId ? `visionmate_preferences_v2_${userId}` : null;
+}
 
 export const DEFAULT_PREFERENCES = {
   text_size: 'medium',
@@ -25,9 +30,14 @@ export const DEFAULT_PREFERENCES = {
 const AccessibilityContext = createContext(null);
 
 export function AccessibilityProvider({ children }) {
+  const { user, registerCleanupHandler } = useAuth();
+  const userId = user?.userId || '';
+
   const [preferences, setPreferences] = useState(() => {
+    const key = getStorageKey(userId);
+    if (!key) return DEFAULT_PREFERENCES;
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(key);
       return saved ? { ...DEFAULT_PREFERENCES, ...JSON.parse(saved) } : DEFAULT_PREFERENCES;
     } catch {
       return DEFAULT_PREFERENCES;
@@ -36,27 +46,66 @@ export function AccessibilityProvider({ children }) {
   const [reopenPayload, setReopenPayload] = useState(null);
   const [activeMedia, setActiveMedia] = useState(null); // { type: 'image' | 'document', imageId?, documentId?, filename }
 
-  // Sync preferences to DOM attributes and localStorage
+  // Remove legacy un-scoped preference key so settings never leak across accounts
+  useEffect(() => {
+    try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Clear ephemeral in-memory context on logout
+  useEffect(() => {
+    return registerCleanupHandler(() => {
+      setReopenPayload(null);
+      setActiveMedia(null);
+      setPreferences(DEFAULT_PREFERENCES);
+    });
+  }, [registerCleanupHandler]);
+
+  // Sync preferences to DOM attributes and per-user localStorage
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-text-size', preferences.text_size);
     root.setAttribute('data-text-spacing', preferences.text_spacing);
     root.setAttribute('data-high-contrast', String(Boolean(preferences.high_contrast)));
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
-    } catch {
-      // ignore storage quota errors
+    const key = getStorageKey(userId);
+    if (key) {
+      try {
+        localStorage.setItem(key, JSON.stringify(preferences));
+      } catch {
+        // ignore storage quota errors
+      }
     }
-  }, [preferences]);
+  }, [preferences, userId]);
 
-  // Load saved preferences from backend on mount if available
+  // Reload user-specific preferences whenever authenticated user changes
   useEffect(() => {
+    setReopenPayload(null);
+    setActiveMedia(null);
+    if (!userId) {
+      setPreferences(DEFAULT_PREFERENCES);
+      return;
+    }
+    const key = getStorageKey(userId);
+    let initial = DEFAULT_PREFERENCES;
+    if (key) {
+      try {
+        const saved = localStorage.getItem(key);
+        if (saved) initial = { ...DEFAULT_PREFERENCES, ...JSON.parse(saved) };
+      } catch {
+        // ignore
+      }
+    }
+    setPreferences(initial);
+
     let active = true;
     api
       .getPreferences()
       .then((data) => {
         if (active && data?.accessibility_preferences) {
-          setPreferences((prev) => ({ ...prev, ...data.accessibility_preferences }));
+          setPreferences({ ...DEFAULT_PREFERENCES, ...data.accessibility_preferences });
         }
       })
       .catch(() => {
@@ -65,11 +114,12 @@ export function AccessibilityProvider({ children }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [userId]);
 
   const updatePreferences = async (patch) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
+    if (!userId) return;
     try {
       await api.updatePreferences(next);
     } catch {

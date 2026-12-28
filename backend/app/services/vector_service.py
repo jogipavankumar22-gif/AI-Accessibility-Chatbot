@@ -42,35 +42,30 @@ class VectorSearchService:
             vec /= norm
         return vec
 
-    def index_document(self, doc_id: str, title: str, text: str) -> None:
+    def index_document(self, doc_id: str, title: str, text: str, user_id: str = "") -> None:
         if not text.strip():
             return
         vec = self._embed_text(text[:4000])
-        self._documents.append({"doc_id": doc_id, "title": title, "snippet": text[:300]})
+        self._documents.append({"doc_id": doc_id, "user_id": user_id, "title": title, "snippet": text[:300]})
         self._vectors.append(vec)
         if faiss is not None:
             if self._faiss_index is None:
                 self._faiss_index = faiss.IndexFlatIP(len(vec))
             self._faiss_index.add(np.expand_dims(vec, axis=0))
 
-    def search(self, query: str, top_k: int = 3) -> List[Tuple[Dict[str, str], float]]:
+    def search(self, query: str, top_k: int = 3, user_id: str = "") -> List[Tuple[Dict[str, str], float]]:
         if not self._documents:
             return []
         q_vec = self._embed_text(query)
-        k = min(top_k, len(self._documents))
-        if faiss is not None and self._faiss_index is not None:
-            scores, indices = self._faiss_index.search(np.expand_dims(q_vec, axis=0), k)
-            results = []
-            for idx, score in zip(indices[0], scores[0]):
-                if 0 <= idx < len(self._documents):
-                    results.append((self._documents[idx], float(score)))
-            return results
-
-        # NumPy cosine similarity fallback
-        mat = np.vstack(self._vectors)
-        scores = mat @ q_vec
-        top_indices = np.argsort(scores)[::-1][:k]
-        return [(self._documents[int(i)], float(scores[int(i)])) for i in top_indices]
+        results: List[Tuple[Dict[str, str], float]] = []
+        for idx, doc in enumerate(self._documents):
+            if user_id and doc.get("user_id") != user_id:
+                continue
+            score = float(np.dot(self._vectors[idx], q_vec))
+            clean_doc = {k: v for k, v in doc.items() if k != "user_id"}
+            results.append((clean_doc, score))
+        results.sort(key=lambda item: item[1], reverse=True)
+        return results[:top_k]
 
 
 vector_service = VectorSearchService()

@@ -56,6 +56,7 @@ class VisionAIService:
                     temperature=0.3,
                     max_output_tokens=1200,
                     service_label="Vision AI",
+                    feature="ai_image_assistant",
                     model=model,
                 )
                 AI_REQUESTS_TOTAL.labels(service="vision", model=model, status="success").inc()
@@ -122,6 +123,7 @@ class VisionAIService:
                     temperature=0.4,
                     max_output_tokens=900,
                     service_label="AI chat",
+                    feature="ai_chat",
                     model=model,
                 )
                 AI_REQUESTS_TOTAL.labels(service="visual_qa", model=model, status="success").inc()

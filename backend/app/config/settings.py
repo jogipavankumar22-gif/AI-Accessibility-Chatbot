@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     # Google Gemini API (Primary AI for Chat, Vision, OCR, Summarization, Translation, Currency)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # Optional configurable pricing per 1M tokens in USD (negative = unavailable, 0.0 = confirmed free tier)
+    gemini_input_price_per_1m_usd: float = 0.0
+    gemini_output_price_per_1m_usd: float = 0.0
+    gemini_billing_tier: str = "free_tier"  # free_tier | paid | unavailable
 
     # Groq Cloud API (Retained for Whisper Speech-to-Text only)
     groq_api_key: str = ""
@@ -29,6 +33,10 @@ class Settings(BaseSettings):
 
     # Upload limits
     max_upload_size_mb: int = 10
+
+    # Authentication & Sessions
+    auth_secret_key: str = ""
+    session_ttl_hours: int = 24
 
     # Langfuse (optional)
     langfuse_public_key: str = ""

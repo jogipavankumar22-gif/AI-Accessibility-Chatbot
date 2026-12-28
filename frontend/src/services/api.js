@@ -1,6 +1,39 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 const DEFAULT_TIMEOUT_MS = 45000;
 
+let currentAuthToken = '';
+let sessionEpoch = 0;
+let unauthorizedHandler = null;
+const pendingControllers = new Set();
+
+export function setAuthToken(token) {
+  currentAuthToken = token || '';
+}
+
+export function getAuthToken() {
+  return currentAuthToken;
+}
+
+export function getSessionEpoch() {
+  return sessionEpoch;
+}
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null;
+}
+
+export function cancelPendingUserRequests() {
+  sessionEpoch += 1;
+  for (const controller of pendingControllers) {
+    try {
+      controller.abort();
+    } catch {
+      // ignore abort errors
+    }
+  }
+  pendingControllers.clear();
+}
+
 export function extractErrorMessage(err, fallback = 'An unexpected error occurred.') {
   if (!err) return fallback;
   if (typeof err === 'string') {
@@ -47,13 +80,27 @@ export function extractErrorMessage(err, fallback = 'An unexpected error occurre
 
 async function request(url, options = {}) {
   const controller = new AbortController();
+  const requestEpoch = sessionEpoch;
+  pendingControllers.add(controller);
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const headers = new Headers(options.headers || {});
+  if (currentAuthToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${currentAuthToken}`);
+  }
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    return await handleResponse(res);
+    const res = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+      signal: controller.signal,
+    });
+    if (requestEpoch !== sessionEpoch) {
+      throw new Error('Session changed. Request cancelled.');
+    }
+    return await handleResponse(res, url);
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error('Request timed out. Please try again.');
+      throw new Error('Request timed out or was cancelled. Please try again.');
     }
     if (err instanceof TypeError) {
       throw new Error('Unable to reach VisionMate backend. Please ensure the backend server is running.');
@@ -61,11 +108,20 @@ async function request(url, options = {}) {
     throw new Error(extractErrorMessage(err, 'Request failed. Please try again.'));
   } finally {
     clearTimeout(timer);
+    pendingControllers.delete(controller);
   }
 }
 
-async function handleResponse(res) {
+async function handleResponse(res, url = '') {
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      !url.includes('/auth/login') &&
+      !url.includes('/auth/signup') &&
+      unauthorizedHandler
+    ) {
+      unauthorizedHandler();
+    }
     let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();
@@ -193,6 +249,47 @@ export const api = {
     return res.json();
   },
 
+  async clearHistory() {
+    const res = await request(`${API_BASE}/history`, { method: 'DELETE' });
+    return res.json();
+  },
+
+  async listConversations() {
+    const res = await request(`${API_BASE}/conversations`);
+    return res.json();
+  },
+
+  async getConversation(id) {
+    const res = await request(`${API_BASE}/conversations/${encodeURIComponent(id)}`);
+    return res.json();
+  },
+
+  async renameConversation(id, title) {
+    const res = await request(`${API_BASE}/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    return res.json();
+  },
+
+  async deleteConversation(id) {
+    const res = await request(`${API_BASE}/conversations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    return res.json();
+  },
+
+  async getImage(id) {
+    const res = await request(`${API_BASE}/images/${encodeURIComponent(id)}`);
+    return res.json();
+  },
+
+  async getDocument(id) {
+    const res = await request(`${API_BASE}/documents/${encodeURIComponent(id)}`);
+    return res.json();
+  },
+
   async getPreferences() {
     const res = await request(`${API_BASE}/preferences`);
     return res.json();
@@ -202,7 +299,7 @@ export const api = {
     const res = await request(`${API_BASE}/preferences`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: 'default-user', preferences }),
+      body: JSON.stringify({ preferences }),
     });
     return res.json();
   },
@@ -215,14 +312,13 @@ export const api = {
         transcript,
         current_route: currentRoute,
         language,
-        user_id: 'default-user',
       }),
     });
     return res.json();
   },
 
   async getBktProfile() {
-    const res = await request(`${API_BASE}/bkt/profile?user_id=default-user`);
+    const res = await request(`${API_BASE}/bkt/profile`);
     return res.json();
   },
 
@@ -231,7 +327,6 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        user_id: 'default-user',
         skill_id: skillId,
         correct,
         event_type: eventType,
@@ -244,7 +339,7 @@ export const api = {
     const res = await request(`${API_BASE}/bkt/reset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: 'default-user' }),
+      body: JSON.stringify({}),
     });
     return res.json();
   },
@@ -282,6 +377,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+    return res.json();
+  },
+
+  async logout() {
+    const res = await request(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+    });
+    return res.json();
+  },
+
+  async getMe() {
+    const res = await request(`${API_BASE}/auth/me`);
     return res.json();
   },
 };

@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import time
 from typing import Any, Dict, Optional
 from fastapi import HTTPException
 from google.genai import types
@@ -12,7 +13,12 @@ from app.services.gemini_client import (
     generate_gemini_text,
     image_data_url_to_part,
 )
-from app.utils.metrics import OCR_REQUESTS_TOTAL, AI_REQUESTS_TOTAL
+from app.utils.metrics import (
+    AI_REQUESTS_TOTAL,
+    APP_ERRORS_TOTAL,
+    OCR_DURATION_SECONDS,
+    OCR_REQUESTS_TOTAL,
+)
 from app.utils.tracing import tracing
 
 try:
@@ -242,6 +248,7 @@ class OCRService:
             )
             image_part = image_data_url_to_part(image_data_url)
             with tracing.trace_llm("ocr.vision_extract", {"model": model, "handwriting": handwriting}):
+                t0 = time.perf_counter()
                 try:
                     text = await generate_gemini_text(
                         contents=[types.Part.from_text(text=instruction), image_part],
@@ -252,12 +259,19 @@ class OCRService:
                         temperature=0.1,
                         max_output_tokens=1500,
                         service_label="OCR extraction",
+                        feature="handwriting_reader" if handwriting else "smart_document_reader",
                         model=model,
                     )
+                    OCR_DURATION_SECONDS.labels(engine=model).observe(time.perf_counter() - t0)
                     OCR_REQUESTS_TOTAL.labels(engine=model, status="success").inc()
                     return {"text": text, "engine": model}
                 except Exception as exc:
+                    OCR_DURATION_SECONDS.labels(engine=model).observe(time.perf_counter() - t0)
                     OCR_REQUESTS_TOTAL.labels(engine=model, status="error").inc()
+                    APP_ERRORS_TOTAL.labels(
+                        feature="handwriting_reader" if handwriting else "smart_document_reader",
+                        error_type="ocr_error",
+                    ).inc()
                     # Fall through to EasyOCR if installed
                     if easyocr is None:
                         if isinstance(exc, HTTPException):
@@ -369,11 +383,13 @@ class OCRService:
                     temperature=0.2,
                     max_output_tokens=1500,
                     service_label="OCR analysis",
+                    feature="smart_document_reader",
                     model=model,
                 )
                 AI_REQUESTS_TOTAL.labels(service="ocr_analysis", model=model, status="success").inc()
             except Exception as exc:
                 AI_REQUESTS_TOTAL.labels(service="ocr_analysis", model=model, status="error").inc()
+                APP_ERRORS_TOTAL.labels(feature="smart_document_reader", error_type="ocr_analysis_error").inc()
                 return {
                     "simple_explanation": "Text extracted, but AI explanation is temporarily unavailable.",
                     "important_information": {

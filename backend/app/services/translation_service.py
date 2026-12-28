@@ -96,6 +96,7 @@ class TranslationService:
                         temperature=0.2,
                         max_output_tokens=4096,
                         service_label="Translation",
+                        feature="translator",
                         model=model,
                     )
                     translated_chunks.append(format_plain_response(raw_translated))

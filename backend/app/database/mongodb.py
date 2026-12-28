@@ -16,11 +16,16 @@ class DatabaseManager:
         self._connected: bool = False
         # In-memory fallback stores
         self._memory: Dict[str, Dict[str, Dict[str, Any]]] = {
+            "auth_accounts": {},
+            "auth_sessions": {},
+            "activity_sessions": {},
             "users": {},
+            "bkt_profiles": {},
             "conversations": {},
             "analyzed_images": {},
             "documents": {},
             "uploads": {},
+            "activity_history": {},
         }
 
     async def connect(self) -> None:
@@ -33,10 +38,40 @@ class DatabaseManager:
             await self._client.admin.command("ping")
             self._db = self._client[settings.mongodb_db_name]
             self._connected = True
+            await self.ensure_indexes()
+            await self.quarantine_legacy_records()
         except Exception:
             self._client = None
             self._db = None
             self._connected = False
+
+    async def ensure_indexes(self) -> None:
+        if not self.is_mongodb_connected:
+            return
+        try:
+            await self._db["auth_accounts"].create_index("email", unique=True)
+            await self._db["auth_accounts"].create_index("user_id", unique=True)
+            await self._db["auth_sessions"].create_index("session_id", unique=True)
+            await self._db["auth_sessions"].create_index("user_id")
+            await self._db["auth_sessions"].create_index("expires_at")
+            await self._db["activity_sessions"].create_index("activity_session_id", unique=True)
+            await self._db["activity_sessions"].create_index([("user_id", 1), ("created_at", -1)])
+            await self._db["users"].create_index("user_id", unique=True)
+            await self._db["bkt_profiles"].create_index("user_id", unique=True)
+            await self._db["conversations"].create_index("conversation_id", unique=True)
+            await self._db["conversations"].create_index([("user_id", 1), ("timestamp", -1)])
+            await self._db["conversations"].create_index([("user_id", 1), ("conversation_id", 1)])
+            await self._db["analyzed_images"].create_index("image_id", unique=True)
+            await self._db["analyzed_images"].create_index([("user_id", 1), ("timestamp", -1)])
+            await self._db["documents"].create_index("document_id", unique=True)
+            await self._db["documents"].create_index([("user_id", 1), ("timestamp", -1)])
+            await self._db["activity_history"].create_index("record_id", unique=True)
+            await self._db["activity_history"].create_index([("user_id", 1), ("created_at", -1)])
+            await self._db["activity_history"].create_index([("user_id", 1), ("conversation_id", 1)])
+            await self._db["activity_history"].create_index([("user_id", 1), ("session_id", 1)])
+        except Exception:
+            # Index creation errors should not crash startup if an existing index conflicts
+            pass
 
     async def disconnect(self) -> None:
         if self._client is not None:
@@ -73,16 +108,37 @@ class DatabaseManager:
             return doc
         return self._memory.get(collection, {}).get(key_val)
 
+    async def get_one_for_user(
+        self,
+        collection: str,
+        key_field: str,
+        key_val: str,
+        user_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        if not user_id or user_id == "default-user":
+            return None
+        if self.is_mongodb_connected:
+            return await self._db[collection].find_one(
+                {key_field: key_val, "user_id": user_id, "legacy_unowned": {"$ne": True}},
+                {"_id": 0},
+            )
+        doc = self._memory.get(collection, {}).get(key_val)
+        if doc and doc.get("user_id") == user_id and not doc.get("legacy_unowned"):
+            return dict(doc)
+        return None
+
     async def list_by_user(
         self,
         collection: str,
         user_id: str,
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
+        if not user_id or user_id == "default-user":
+            return []
         if self.is_mongodb_connected:
             cursor = (
                 self._db[collection]
-                .find({"user_id": user_id}, {"_id": 0})
+                .find({"user_id": user_id, "legacy_unowned": {"$ne": True}}, {"_id": 0})
                 .sort("timestamp", -1)
                 .limit(limit)
             )
@@ -90,7 +146,7 @@ class DatabaseManager:
         items = [
             dict(v)
             for v in self._memory.get(collection, {}).values()
-            if v.get("user_id", "default-user") == user_id
+            if v.get("user_id") == user_id and not v.get("legacy_unowned")
         ]
         items.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
         return items[:limit]
@@ -104,6 +160,101 @@ class DatabaseManager:
             del store[key_val]
             return True
         return False
+
+    async def delete_one_for_user(
+        self,
+        collection: str,
+        key_field: str,
+        key_val: str,
+        user_id: str,
+    ) -> bool:
+        if not user_id or user_id == "default-user":
+            return False
+        if self.is_mongodb_connected:
+            res = await self._db[collection].delete_one({key_field: key_val, "user_id": user_id})
+            return res.deleted_count > 0
+        store = self._memory.get(collection, {})
+        doc = store.get(key_val)
+        if doc and doc.get("user_id") == user_id:
+            del store[key_val]
+            return True
+        return False
+
+    async def delete_many_by_user(self, collection: str, user_id: str) -> int:
+        if not user_id or user_id == "default-user":
+            return 0
+        if self.is_mongodb_connected:
+            res = await self._db[collection].delete_many({"user_id": user_id})
+            return int(res.deleted_count)
+        store = self._memory.get(collection, {})
+        keys = [k for k, v in store.items() if v.get("user_id") == user_id]
+        for k in keys:
+            del store[k]
+        return len(keys)
+
+    async def quarantine_legacy_records(self) -> Dict[str, int]:
+        """Mark legacy unowned records (missing user_id or 'default-user') without deleting them."""
+        counts: Dict[str, int] = {}
+        for coll in ("conversations", "analyzed_images", "documents", "activity_history", "uploads"):
+            if self.is_mongodb_connected:
+                res = await self._db[coll].update_many(
+                    {
+                        "$or": [
+                            {"user_id": {"$exists": False}},
+                            {"user_id": None},
+                            {"user_id": ""},
+                            {"user_id": "default-user"},
+                        ],
+                        "legacy_unowned": {"$ne": True},
+                    },
+                    {"$set": {"legacy_unowned": True, "quarantined_at": utc_now_iso()}},
+                )
+                counts[coll] = int(res.modified_count)
+            else:
+                cnt = 0
+                for doc in self._memory.get(coll, {}).values():
+                    uid = doc.get("user_id")
+                    if (not uid or uid == "default-user") and not doc.get("legacy_unowned"):
+                        doc["legacy_unowned"] = True
+                        doc["quarantined_at"] = utc_now_iso()
+                        cnt += 1
+                counts[coll] = cnt
+        return counts
+
+    async def record_activity(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        feature: str,
+        title: str,
+        input_summary: str = "",
+        output_summary: str = "",
+        conversation_id: Optional[str] = None,
+        resource_id: Optional[str] = None,
+        status: str = "success",
+    ) -> Optional[Dict[str, Any]]:
+        if not user_id or user_id == "default-user":
+            return None
+        import uuid
+        now = utc_now_iso()
+        record_id = str(uuid.uuid4())
+        doc = {
+            "record_id": record_id,
+            "user_id": user_id,
+            "session_id": session_id,
+            "conversation_id": conversation_id,
+            "resource_id": resource_id,
+            "feature": feature,
+            "title": (title or feature)[:120],
+            "input_summary": (input_summary or "")[:300],
+            "output_summary": (output_summary or "")[:500],
+            "status": status,
+            "created_at": now,
+            "updated_at": now,
+            "timestamp": now,
+        }
+        return await self.upsert("activity_history", "record_id", doc)
 
     # --- Domain helpers ---
     async def get_user_preferences(self, user_id: str = "default-user") -> Dict[str, Any]:
