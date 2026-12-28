@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from app.config.settings import get_settings
 from app.database.mongodb import db_manager
 from app.models.schemas import utc_now_iso
 from app.utils.metrics import AUTH_EVENTS_TOTAL, SESSIONS_TOTAL
+
+logger = logging.getLogger("visionmate.auth")
 
 SESSION_COOKIE_NAME = "visionmate_session"
 _EPHEMERAL_FALLBACK_SECRET = secrets.token_hex(32)
@@ -30,7 +33,11 @@ class AuthenticatedUser:
 
 def _get_signing_secret() -> bytes:
     settings = get_settings()
-    configured = (settings.auth_secret_key or "").strip()
+    configured = settings.effective_auth_secret
+    if not configured and settings.app_env.lower() == "production":
+        logger.warning(
+            "AUTH_SECRET_KEY is not configured in production; using process-ephemeral key."
+        )
     secret = configured if configured else _EPHEMERAL_FALLBACK_SECRET
     return secret.encode("utf-8")
 

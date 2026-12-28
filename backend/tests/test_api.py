@@ -913,3 +913,42 @@ def test_expired_session_and_legacy_quarantine():
     assert "visionmate_auth_events_total" in metrics_res.text
     assert "visionmate_sessions_total" in metrics_res.text
     assert "expiry-test@example.com" not in metrics_res.text
+
+
+def test_persistent_auth_requires_db_and_stable_secret():
+    from app.database.mongodb import db_manager
+    from app.utils.auth import create_jwt_token, verify_jwt_token
+    from datetime import datetime, timedelta, timezone
+
+    # 1. When MongoDB is unavailable outside test fallback, signup/login must return 503 and NOT create temporary accounts
+    with patch.object(db_manager, "_is_test_fallback_allowed", return_value=False):
+        signup_503 = client.post(
+            "/auth/signup",
+            json={"email": "temp-fail@example.com", "password": "Password123!"},
+        )
+        assert signup_503.status_code == 503
+        assert "database" in signup_503.json()["detail"].lower()
+
+        login_503 = client.post(
+            "/auth/login",
+            json={"email": "temp-fail@example.com", "password": "Password123!"},
+        )
+        assert login_503.status_code == 503
+
+    # Confirm no temporary account was created
+    import asyncio
+    assert asyncio.run(db_manager.get_one("auth_accounts", "email", "temp-fail@example.com")) is None
+
+    # 2. Stable AUTH_SECRET_KEY verifies tokens across simulated restarts
+    settings = get_settings()
+    with patch.object(settings, "auth_secret_key", "stable-test-secret-key-0123456789abcdef"):
+        tok = create_jwt_token(
+            {
+                "sub": "u-123",
+                "sid": "s-123",
+                "exp": int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp()),
+            }
+        )
+        decoded = verify_jwt_token(tok)
+        assert decoded["sub"] == "u-123"
+        assert settings.auth_secret_configured is True

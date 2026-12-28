@@ -21,7 +21,10 @@ async def health_check():
         "speech_to_text_available": settings.groq_configured,
         "whisper_model": settings.groq_whisper_model,
         "database_mode": db_manager.mode,
-        "database_connected": db_manager.mode == "mongodb",
+        "database_connected": db_manager.is_mongodb_connected,
+        "database_error": db_manager.last_error,
+        "mongodb_uri_configured": settings.mongodb_uri_configured,
+        "auth_secret_configured": settings.auth_secret_configured,
         "vision_model": settings.gemini_model,
         "text_model": settings.gemini_model,
     }

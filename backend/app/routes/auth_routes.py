@@ -40,6 +40,7 @@ def _normalize_email(email: str) -> str:
 
 @router.post("/signup", response_model=AuthResponse)
 async def signup(payload: AuthRequest):
+    db_manager.ensure_persistent_for_auth()
     email = _normalize_email(payload.email)
     if len(payload.password) < 8:
         AUTH_EVENTS_TOTAL.labels(event="signup", outcome="failure").inc()
@@ -89,6 +90,7 @@ async def signup(payload: AuthRequest):
 
 @router.post("/login", response_model=AuthResponse)
 async def login(payload: AuthRequest, request: Request, response: Response):
+    db_manager.ensure_persistent_for_auth()
     email = _normalize_email(payload.email)
     account = await db_manager.get_one("auth_accounts", "email", email)
     if not account:

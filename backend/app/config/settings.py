@@ -36,7 +36,9 @@ class Settings(BaseSettings):
 
     # Authentication & Sessions
     auth_secret_key: str = ""
+    jwt_secret: str = ""
     session_ttl_hours: int = 24
+    allow_in_memory_db: bool = False
 
     # Langfuse (optional)
     langfuse_public_key: str = ""
@@ -66,6 +68,23 @@ class Settings(BaseSettings):
     def groq_configured(self) -> bool:
         key = (self.groq_api_key or "").strip()
         return bool(key) and key not in ("your_groq_api_key_here", "your_groq_api_key_for_whisper_stt")
+
+    @property
+    def effective_auth_secret(self) -> str:
+        return (self.auth_secret_key or self.jwt_secret or "").strip()
+
+    @property
+    def auth_secret_configured(self) -> bool:
+        return bool(self.effective_auth_secret)
+
+    @property
+    def mongodb_uri_configured(self) -> bool:
+        uri = (self.mongodb_uri or "").strip()
+        if not uri or not (uri.startswith("mongodb://") or uri.startswith("mongodb+srv://")):
+            return False
+        if self.app_env.lower() == "production" and ("localhost" in uri or "127.0.0.1" in uri):
+            return False
+        return True
 
 
 @lru_cache()

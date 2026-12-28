@@ -70,12 +70,15 @@ Previously, VisionMate's History, Preferences, and BKT profiles were shared acro
 ---
 
 ## 8. Verified Test Results
-- `backend/.venv/Scripts/python.exe -m pytest tests/test_api.py -v`: **22 passed in 6.02s**, including:
+- `backend/.venv/Scripts/python.exe -m pytest tests/test_api.py -v`: **23 passed**, including:
   - Unauthenticated access rejection (`401`) across private endpoints.
   - Full User A vs User B isolation (history, settings, BKT, IDOR `403`/`404` rejections, logout revocation, re-login persistence, and personal history clear).
   - Expired JWT session rejection (`401`) and legacy `"default-user"` record quarantine.
+  - Persistent MongoDB enforcement (`503` when MongoDB is unavailable outside test fallback, preventing temporary in-memory account creation) and stable `AUTH_SECRET_KEY` JWT verification.
   - Aggregate Prometheus `/metrics` verification with zero PII.
 
-## 9. Remaining Limitations
-- When `AUTH_SECRET_KEY` is not set in `backend/.env`, an ephemeral 256-bit secret is generated per process restart; set `AUTH_SECRET_KEY` in production `.env` so active JWTs survive server restarts.
-- Cross-site `HttpOnly` cookies between Vercel and Render require third-party cookies to be allowed by the browser; VisionMate pairs `HttpOnly` cookies with `Authorization: Bearer` headers so authentication works reliably even when third-party cookies are blocked.
+## 9. Deployment Configuration Requirements (Render + MongoDB Atlas)
+1. Set `MONGODB_URI` in Render Environment Variables to a valid `mongodb+srv://...` MongoDB Atlas connection string (and ensure MongoDB Atlas **Network Access** allows Render's IP / `0.0.0.0/0`).
+2. Set `MONGODB_DB_NAME=visionmate` in Render (configured in `render.yaml`).
+3. Set `AUTH_SECRET_KEY` in Render (`generateValue: true` in `render.yaml`) so JWT signing keys remain stable across restarts and redeployments.
+4. Verify `GET /health` returns `"database_connected": true`, `"database_mode": "mongodb"`, and `"auth_secret_configured": true`.

@@ -1,20 +1,27 @@
+import logging
+import os
 from typing import Any, Dict, List, Optional
+import certifi
+from fastapi import HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 from app.config.settings import get_settings
 from app.models.schemas import AccessibilityPreferences, utc_now_iso
 
+logger = logging.getLogger("visionmate.db")
+
 
 class DatabaseManager:
     """
-    MongoDB manager with automatic in-memory fallback when MongoDB is unavailable.
-    Collections: users, conversations, analyzed_images, documents.
+    MongoDB manager with non-destructive initialization.
+    In-memory fallback is restricted to test environments when MongoDB is unavailable.
     """
 
     def __init__(self) -> None:
         self._client: Optional[AsyncIOMotorClient] = None
         self._db = None
         self._connected: bool = False
-        # In-memory fallback stores
+        self._last_error: Optional[str] = None
+        # In-memory fallback stores (test-only)
         self._memory: Dict[str, Dict[str, Dict[str, Any]]] = {
             "auth_accounts": {},
             "auth_sessions": {},
@@ -28,28 +35,73 @@ class DatabaseManager:
             "activity_history": {},
         }
 
+    @property
+    def last_error(self) -> Optional[str]:
+        return self._last_error
+
+    def _is_test_fallback_allowed(self) -> bool:
+        settings = get_settings()
+        return bool(settings.allow_in_memory_db or os.getenv("PYTEST_CURRENT_TEST"))
+
+    def ensure_persistent_for_auth(self) -> None:
+        """Prevent silent in-memory fallback for user accounts when MongoDB is unavailable."""
+        if self.is_mongodb_connected:
+            return
+        if self._is_test_fallback_allowed():
+            return
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Database service is unavailable. Account registration and sign-in require "
+                "a persistent MongoDB connection."
+            ),
+        )
+
     async def connect(self) -> None:
         settings = get_settings()
-        try:
-            self._client = AsyncIOMotorClient(
-                settings.mongodb_uri,
-                serverSelectionTimeoutMS=8000,
-            )
-            await self._client.admin.command("ping")
-            self._db = self._client[settings.mongodb_db_name]
-            self._connected = True
-            await self.ensure_indexes()
-            await self.quarantine_legacy_records()
-        except Exception:
+        uri = (settings.mongodb_uri or "").strip()
+        if not settings.mongodb_uri_configured:
             self._client = None
             self._db = None
             self._connected = False
+            self._last_error = "MONGODB_URI is missing, malformed, or points to localhost in production."
+            logger.warning("MongoDB not connected: %s", self._last_error)
+            return
+
+        try:
+            client_kwargs: Dict[str, Any] = {"serverSelectionTimeoutMS": 8000}
+            if uri.startswith("mongodb+srv://") or "tls=true" in uri.lower():
+                client_kwargs["tlsCAFile"] = certifi.where()
+
+            self._client = AsyncIOMotorClient(uri, **client_kwargs)
+            await self._client.admin.command("ping")
+            self._db = self._client[settings.mongodb_db_name]
+            self._connected = True
+            self._last_error = None
+            logger.info("MongoDB connected successfully (db=%s)", settings.mongodb_db_name)
+            await self.ensure_indexes()
+            await self.quarantine_legacy_records()
+        except Exception as exc:
+            self._client = None
+            self._db = None
+            self._connected = False
+            self._last_error = f"{type(exc).__name__}: unable to connect to MongoDB"
+            logger.error("MongoDB connection failed (%s)", type(exc).__name__)
 
     async def ensure_indexes(self) -> None:
         if not self.is_mongodb_connected:
             return
         try:
-            await self._db["auth_accounts"].create_index("email", unique=True)
+            # Safely inspect for duplicate normalized emails before enforcing unique index
+            dup_pipeline = [
+                {"$group": {"_id": {"$toLower": "$email"}, "count": {"$sum": 1}}},
+                {"$match": {"count": {"$gt": 1}}},
+            ]
+            dups = await self._db["auth_accounts"].aggregate(dup_pipeline).to_list(length=5)
+            if dups:
+                logger.warning("Duplicate email records detected in auth_accounts; skipping unique email index until resolved.")
+            else:
+                await self._db["auth_accounts"].create_index("email", unique=True)
             await self._db["auth_accounts"].create_index("user_id", unique=True)
             await self._db["auth_sessions"].create_index("session_id", unique=True)
             await self._db["auth_sessions"].create_index("user_id")
