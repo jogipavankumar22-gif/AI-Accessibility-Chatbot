@@ -28,7 +28,7 @@ class DatabaseManager:
         try:
             self._client = AsyncIOMotorClient(
                 settings.mongodb_uri,
-                serverSelectionTimeoutMS=2000,
+                serverSelectionTimeoutMS=8000,
             )
             await self._client.admin.command("ping")
             self._db = self._client[settings.mongodb_db_name]
